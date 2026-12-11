@@ -3,6 +3,7 @@ import {
   fechaCorta, fechaLarga, diasDelMes, aviso, modal, TIPOS_NOTA,
 } from './js/util.js';
 import { grafico, sparkline, tendencia, etiquetaTendencia } from './js/graficos.js';
+import { sb, sesionActual, iniciarSesion, cerrarSesion } from './js/datos.js';
 
 // El día de trabajo SIEMPRE arranca en hoy; los datos mostrados son los del día anterior.
 const estado = { dia: hoy(), rangoHist: 14, ordenHist: 'orden', rangoStats: '30', tiendaStats: '' };
@@ -688,11 +689,10 @@ async function vTiendas() {
     </div>
     <div class="tarjeta tabla-wrap">
       ${tiendas.length ? `<table><thead><tr><th></th><th class="pos">#</th><th>Nombre</th><th>Código</th><th title="Otros nombres con los que aparece en los archivos de Drive, separados por coma">Alias en Drive</th>
-        <th>Cuenta Meta (act_…)</th><th>Página Pancake</th><th>Ref. app ventas</th><th>Activa</th><th>Orden</th><th></th></tr></thead>
+        <th>Activa</th><th>Orden</th><th></th></tr></thead>
         <tbody>${tiendas.map((t, i) => `<tr class="tienda-fila" draggable="true" data-id="${t.id}">
           <td class="asa">⠿</td><td class="pos">${t.activa ? i + 1 : '—'}</td>
-          <td>${inp(t, 'nombre', '', 180)}</td><td>${inp(t, 'codigo', 'T01', 70)}</td><td>${inp(t, 'alias', 'nombre1, nombre2', 170)}</td>
-          <td>${inp(t, 'meta_ad_account_id', 'act_123…', 150)}</td><td>${inp(t, 'pancake_page_id', 'page id', 130)}</td><td>${inp(t, 'ventas_ref', 'id', 90)}</td>
+          <td>${inp(t, 'nombre', '', 180)}</td><td>${inp(t, 'codigo', 'T01', 70)}</td><td>${inp(t, 'alias', 'nombre1, nombre2', 260)}</td>
           <td><input type="checkbox" data-activa ${t.activa ? 'checked' : ''}></td>
           <td><button class="mini" data-mover="-1">▲</button> <button class="mini" data-mover="1">▼</button></td>
           <td><button class="mini peligro" data-borrar>Eliminar</button></td></tr>`).join('')}</tbody></table>`
@@ -763,7 +763,7 @@ async function vIntegraciones() {
   const { archivos, ultima } = await api('GET', '/api/drive/archivos');
   const campo = (k, etq, ph = '', tipo = 'text') => `<label class="campo">${etq}<input type="${tipo}" name="${k}" value="${esc(cfg[k] || '')}" placeholder="${esc(ph)}" autocomplete="off"></label>`;
   vista.innerHTML = `
-    <div class="cabecera"><div><h2>Configuración</h2><div class="sub">Semáforo de CPR y de dónde salen los datos. Las claves se guardan en el servidor y nunca se muestran completas.</div></div></div>
+    <div class="cabecera"><div><h2>Configuración</h2><div class="sub">Semáforo de CPR y lectura de la carpeta de Google Drive.</div></div></div>
     <form id="cfg">
       <div class="tarjeta">
         <h3>Semáforo de CPR</h3>
@@ -781,13 +781,13 @@ async function vIntegraciones() {
           <label class="campo">Archivos de la carpeta traen datos de…<select name="drive_desfase">
             <option value="1" ${String(cfg.drive_desfase ?? '1') === '1' ? 'selected' : ''}>El día anterior a cuando se suben</option>
             <option value="0" ${String(cfg.drive_desfase) === '0' ? 'selected' : ''}>El mismo día en que se suben</option></select></label>
-          <label class="campo">Leer la carpeta automáticamente<select name="drive_intervalo_min">
-            ${[['0', 'No (solo con el botón)'], ['15', 'Cada 15 minutos'], ['30', 'Cada 30 minutos'], ['60', 'Cada hora'], ['180', 'Cada 3 horas']]
-              .map(([v, t]) => `<option value="${v}" ${String(cfg.drive_intervalo_min ?? '60') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+          <label class="campo">Leer la carpeta automáticamente<select name="drive_auto">
+            <option value="1" ${String(cfg.drive_auto ?? '1') === '1' ? 'selected' : ''}>Sí, cada hora</option>
+            <option value="0" ${String(cfg.drive_auto) === '0' ? 'selected' : ''}>No (solo con el botón)</option></select></label>
+          ${campo('zona_horaria', 'Zona horaria', 'America/Bogota')}
         </div>
-        <label class="campo" style="margin-top:12px">Llave JSON de la cuenta de servicio de Google ${cfg.drive_cuenta ? `<span class="estado ok">✔ Cargada: ${esc(cfg.drive_cuenta)}</span>` : '<span class="estado neutro">● Sin cargar</span>'}
-          <textarea name="drive_credenciales" style="min-height:70px;font-family:monospace;font-size:12px" placeholder='${cfg.drive_cuenta ? 'Deja vacío para conservar la llave actual' : 'Pega aquí el contenido completo del archivo .json  { "type": "service_account", ... }'}'></textarea></label>
-        ${cfg.drive_cuenta ? `<p class="pequeño">👉 Comparte la carpeta de Drive (como <b>Lector</b>) con: <code>${esc(cfg.drive_cuenta)}</code></p>` : ''}
+        <p class="pequeño" style="margin-top:12px">🔑 La llave de Google <b>no se guarda en la página</b>: vive como secreto en Supabase
+          (<code>GOOGLE_SERVICE_ACCOUNT</code>). Pulsa <b>Probar conexión</b> para ver con qué correo compartir la carpeta.</p>
         <details style="margin-top:10px"><summary>Columnas (opcional: solo si no las detecta sola)</summary>
           <p class="muted pequeño">Escribe el encabezado exacto como aparece en el archivo. Si se deja vacío se detecta solo
             (busca "Tienda / Nombre de la cuenta / Campaña", "Fecha / Día / Inicio del informe", "Gasto / Importe gastado", "Mensajes / Resultados / Conversaciones").
@@ -804,28 +804,14 @@ async function vIntegraciones() {
             <li>En "APIs y servicios → Biblioteca" busca <b>Google Drive API</b> y pulsa <b>Habilitar</b>.</li>
             <li>En "IAM y administración → Cuentas de servicio" crea una cuenta (no necesita roles).</li>
             <li>Entra a la cuenta → pestaña <b>Claves</b> → Agregar clave → <b>JSON</b>. Se descarga un archivo.</li>
-            <li>Abre ese archivo con el Bloc de notas, copia todo y pégalo arriba. Guarda.</li>
+            <li>Abre ese archivo con el Bloc de notas y copia todo. En Supabase ve a <b>Edge Functions → Secrets</b>, crea el secreto
+              <code>GOOGLE_SERVICE_ACCOUNT</code> y pega el contenido como valor.</li>
             <li>En Drive, comparte la carpeta con el correo de la cuenta de servicio (termina en <code>iam.gserviceaccount.com</code>) como Lector.</li>
           </ol>
           <p class="muted pequeño">La app solo pide permiso de <b>lectura</b>: no puede modificar ni borrar nada de tu Drive.</p>
         </details>
       </div>
 
-      <details class="tarjeta"><summary>Otras fuentes opcionales (Meta Ads, Pancake, app de ventas)</summary>
-        <div style="margin-top:12px">
-          <div class="formulario">
-            <label class="campo">Mensajes desde la API (si se usa)<select name="fuente_mensajes">
-              ${[['manual', 'Ninguna (Drive / manual)'], ['meta', 'Meta Ads'], ['pancake', 'Pancake'], ['ventas', 'App de ventas']]
-                .map(([v, t]) => `<option value="${v}" ${(cfg.fuente_mensajes || 'manual') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-            ${campo('meta_token', 'Meta: token de acceso', 'EAAG…', 'password')}
-            ${campo('meta_version', 'Meta: versión API', 'v21.0')}
-            ${campo('pancake_token', 'Pancake: page_access_token', '', 'password')}
-            ${campo('pancake_url', 'Pancake: URL endpoint', 'https://pages.fm/api/public_api/v1/pages/{page_id}/conversations?…')}
-            ${campo('ventas_url', 'App ventas: URL ({ref}, {fecha})', '')}
-            ${campo('ventas_token', 'App ventas: token', '', 'password')}
-          </div>
-        </div>
-      </details>
       <div class="fila"><button class="primario">Guardar configuración</button></div>
     </form>
 
@@ -847,11 +833,6 @@ async function vIntegraciones() {
   vista.querySelector('#cfg').addEventListener('submit', async (e) => {
     e.preventDefault();
     const datos = Object.fromEntries(new FormData(e.target));
-    if (!datos.drive_credenciales.trim()) delete datos.drive_credenciales; // vacío = conservar
-    else {
-      try { const j = JSON.parse(datos.drive_credenciales); if (!j.client_email || !j.private_key) throw 0; }
-      catch { return aviso('La llave no parece un JSON de cuenta de servicio válido', true); }
-    }
     try { await api('PUT', '/api/config', datos); estado.cfg = null; await cargarConfig(); aviso('Configuración guardada'); vIntegraciones(); }
     catch (err) { aviso(err.message, true); }
   });
@@ -877,7 +858,7 @@ async function vIntegraciones() {
     out.innerHTML = '<div class="muted">Leyendo archivos…</div>';
     try {
       const r = await api('POST', '/api/drive/sync', { forzar });
-      aviso(`${r.procesados.length} archivo(s) cargados`);
+      aviso(`${r.procesados.length} archivo(s) cargados${r.pendientes ? ` · faltan ${r.pendientes}, pulsa de nuevo` : ''}`);
       await vIntegraciones();
       vista.querySelector('#res-drive').innerHTML = `<p>Revisados ${r.revisados} · cargados ${r.procesados.length} · sin cambios ${r.omitidos}</p>
         ${r.errores.length ? `<p class="delta-mal pequeño">${r.errores.map(esc).join('<br>')}</p>` : ''}
@@ -896,13 +877,41 @@ const VISTAS = {
   cambios: vCambios, estadisticas: vEstadisticas, presupuesto: vPresupuesto,
   registro: vRegistro, tiendas: vTiendas, integraciones: vIntegraciones,
 };
+// ------------------------------------------------------------------ 🔐 Inicio de sesión
+function vLogin() {
+  document.body.classList.add('sin-sesion');
+  vista.innerHTML = `
+    <div class="login tarjeta">
+      <div class="marca" style="padding:0 0 6px">📒 Bitácora</div>
+      <p class="muted" style="margin-top:0">Inicia sesión para continuar</p>
+      <form id="form-login" class="formulario" style="grid-template-columns:1fr">
+        <label class="campo">Correo<input type="email" name="email" autocomplete="username" required></label>
+        <label class="campo">Contraseña<input type="password" name="password" autocomplete="current-password" required></label>
+        <button class="primario">Entrar</button>
+        <div id="login-error" class="delta-mal pequeño"></div>
+      </form>
+    </div>`;
+  vista.querySelector('#form-login').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const { email, password } = Object.fromEntries(new FormData(e.target));
+    const btn = e.target.querySelector('button');
+    btn.disabled = true;
+    try { await iniciarSesion(email, password); navegar(); }
+    catch (err) { vista.querySelector('#login-error').textContent = err.message; btn.disabled = false; }
+  });
+}
+
 async function navegar() {
+  if (!(await sesionActual())) return vLogin();
+  document.body.classList.remove('sin-sesion');
   const nombre = location.hash.slice(1) || 'bitacora';
   const fn = VISTAS[nombre] || vBitacora;
   document.querySelectorAll('#menu a[href^="#"]').forEach((a) => a.classList.toggle('activo', a.getAttribute('href') === `#${nombre}`));
   try { if (!estado.cfg) await cargarConfig(); await fn(); } catch (e) { vista.innerHTML = `<div class="tarjeta"><b class="delta-mal">Error:</b> ${esc(e.message)}</div>`; }
 }
 window.addEventListener('hashchange', navegar);
+sb.auth.onAuthStateChange((evento) => { if (evento === 'SIGNED_OUT') { estado.cfg = null; vLogin(); } });
+document.getElementById('btn-salir').addEventListener('click', async (e) => { e.preventDefault(); await cerrarSesion(); });
 async function cargarConfig() { estado.cfg = await api('GET', '/api/config').catch(() => ({})); }
 document.getElementById('btn-tema').addEventListener('click', (e) => {
   e.preventDefault();

@@ -1,15 +1,7 @@
 // Utilidades del navegador: API, formatos, fechas, avisos y modal.
 
-export async function api(metodo, ruta, cuerpo) {
-  const res = await fetch(ruta, {
-    method: metodo,
-    headers: cuerpo ? { 'Content-Type': 'application/json' } : {},
-    body: cuerpo ? JSON.stringify(cuerpo) : undefined,
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.error || `Error ${res.status}`);
-  return json;
-}
+// Los datos vienen de Supabase (ver datos.js); api() mantiene la misma forma de siempre.
+export { api } from './datos.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 

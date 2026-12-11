@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bitácora</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📒</text></svg>">
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="styles.css">
   <script>
     document.documentElement.dataset.theme = localStorage.getItem('bitacora.tema') ||
       (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
@@ -30,11 +30,12 @@
       <a href="#integraciones"><span class="icono">⚙️</span>Configuración</a>
       <div class="sep"></div>
       <a href="#" id="btn-tema"><span class="icono">🌓</span>Cambiar tema</a>
+      <a href="#" id="btn-salir"><span class="icono">🚪</span>Cerrar sesión</a>
     </nav>
     <main id="vista"></main>
   </div>
   <dialog id="modal"></dialog>
   <div id="avisos"></div>
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

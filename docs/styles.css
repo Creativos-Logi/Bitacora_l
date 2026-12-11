@@ -191,3 +191,8 @@ td.c-alerta b, span.c-alerta { color: var(--critico); }
 .leyenda > span { padding: 2px 8px; border-radius: 6px; font-weight: 600; }
 details > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
 .campo .estado { align-self: flex-start; }
+
+/* Inicio de sesión */
+body.sin-sesion .app { grid-template-columns: 1fr; }
+body.sin-sesion .menu { display: none; }
+.login { max-width: 380px; margin: 12vh auto 0; padding: 28px; }

@@ -1,38 +1,79 @@
 # 📒 Bitácora de pautas (Meta) por tienda
 
-Aplicación web para llevar la bitácora diaria de las tiendas: gasto, mensajes, **CPR (gasto ÷ mensajes)**,
-notas de cambios, histórico, estadísticas y presupuesto. Reemplaza la bitácora en Google Sheets.
+Página web para llevar la bitácora diaria de las tiendas: gasto, mensajes, **CPR (gasto ÷ mensajes)**,
+notas de cambios, histórico, estadísticas y presupuesto. Los datos llegan solos desde una carpeta de Google Drive.
 
-## Cómo arrancar
-
-Requiere **Node.js 22.13 o superior** (ya tienes la 26). No hay que instalar paquetes.
-
-```bash
-node server.js          # abre http://localhost:3000  (o doble clic en iniciar.bat)
-npm run demo            # versión de prueba con datos inventados (usa data/demo.db, no toca tu base real)
-```
-
-Variables opcionales:
-
-| Variable | Para qué |
-|---|---|
-| `PORT` | Puerto (por defecto 3000) |
-| `BITACORA_CLAVE` | Si la defines, la página pide usuario/clave (cualquier usuario + esta clave). **Obligatorio si la publicas en internet.** |
-| `BITACORA_DB` | Ruta del archivo de base de datos (por defecto `data/bitacora.db`) |
-
-**Copia de seguridad:** basta con copiar el archivo `data/bitacora.db`.
+- **Página:** GitHub Pages (carpeta `docs/`), gratis.
+- **Base de datos, inicio de sesión y lectura de Drive:** Supabase, plan gratis.
 
 ---
 
-## Regla de fechas (la más importante)
+## Instalación (una sola vez)
 
-- El **día de trabajo** siempre arranca en **hoy**.
-- Ese día se llenan los datos del **día anterior**: el 11/12/2026 se cargan los datos del 10/12/2026.
-- Las **notas de cambios** se guardan con el día en que hiciste el cambio (hoy) y solo para esa tienda.
-  No afectan otros días ni otras tiendas. En el CPR histórico aparecen como ■ naranja en el día correspondiente,
-  así ves si el cambio de ese día movió el CPR.
+### 1. Base de datos — Supabase
+1. Abre el proyecto → **SQL Editor** → **New query**.
+2. Copia y pega **todo** el contenido de [`supabase/schema.sql`](supabase/schema.sql) → **Run**.
+   Crea las tablas, la seguridad (RLS), el registro automático y la lectura de Drive cada hora.
+   Se puede volver a ejecutar sin perder datos.
 
-## Semáforo de CPR
+### 2. Usuarios — Supabase
+1. **Authentication → Sign In / Providers** → desactiva **Allow new users to sign up**
+   (así nadie puede crearse una cuenta por su cuenta).
+2. **Authentication → Users → Add user → Create new user**: tu correo y contraseña,
+   marca **Auto Confirm User**. Repite por cada persona que deba entrar.
+
+### 3. Lector de Drive — Supabase Edge Function
+1. **Edge Functions → Deploy a new function → Via Editor**.
+2. Nombre: **`drive-sync`** (exactamente así).
+3. Borra el código de ejemplo y pega el contenido de
+   [`supabase/functions/drive-sync/index.ts`](supabase/functions/drive-sync/index.ts) → **Deploy**.
+4. En la función → **Details / Settings**: **desactiva "Verify JWT"** (la función verifica la sesión por su cuenta).
+
+### 4. Llave de Google — Google Cloud + Supabase
+1. En [console.cloud.google.com](https://console.cloud.google.com/) crea un proyecto.
+2. **APIs y servicios → Biblioteca** → **Google Drive API** → **Habilitar**.
+3. **IAM y administración → Cuentas de servicio** → crear cuenta (sin roles).
+4. En la cuenta → **Claves → Agregar clave → JSON**. Se descarga un archivo.
+5. En Supabase: **Edge Functions → Secrets** → nuevo secreto:
+   - Nombre: `GOOGLE_SERVICE_ACCOUNT`
+   - Valor: el contenido completo del archivo JSON (ábrelo con el Bloc de notas).
+6. En Google Drive, **comparte la carpeta** con el correo de la cuenta de servicio
+   (termina en `iam.gserviceaccount.com`) como **Lector**.
+
+> La app solo tiene permiso de **lectura** sobre Drive. La llave nunca llega a la página.
+
+### 5. Publicar la página — GitHub Pages
+1. En el repositorio: **Settings → Pages**.
+2. **Source:** *Deploy from a branch* · **Branch:** `main` · **Folder:** `/docs` → **Save**.
+3. En 1–2 minutos queda en `https://creativos-logi.github.io/Bitacora_l/`.
+
+### 6. Primer uso
+1. Entra con tu correo y contraseña.
+2. **Tiendas:** agrega las tiendas (una por línea) y ordénalas.
+3. **Configuración:** pega el enlace de la carpeta de Drive → **Guardar** → **🔍 Probar conexión**
+   (muestra qué columnas detectó y cómo quedarían los datos, sin guardar nada) → **⟳ Leer archivos nuevos**.
+4. Si tienes historial en Google Sheets: **Registro → Importar** pegando las celdas.
+
+---
+
+## Seguridad
+
+- La **clave pública** de Supabase (`docs/js/config.js`) es pública por diseño. Sin iniciar sesión
+  no permite leer ni escribir nada: todas las tablas tienen **RLS** y solo aceptan usuarios autenticados.
+- La **secret key / service_role** **nunca** va en este repositorio. Solo la usa la Edge Function (Supabase la inyecta sola).
+- La llave de Google vive solo como secreto de la Edge Function.
+- **Importantes** se guarda solo en la caché del navegador (no en la base de datos).
+
+---
+
+## Reglas de la bitácora
+
+- El **día de trabajo** siempre arranca en **hoy**; ese día se ven/cargan los datos del **día anterior**
+  (el 11/12/2026 se trabajan los datos del 10/12/2026).
+- Las **notas de cambios** quedan atadas a su tienda y su día; no afectan otros días ni tiendas.
+  En el CPR histórico aparecen como ■ naranja.
+
+### Semáforo de CPR (editable en Configuración)
 
 | Color | CPR | Significado |
 |---|---|---|
@@ -40,141 +81,59 @@ Variables opcionales:
 | 🟡 Amarillo | $700 a $1.000 | Riesgo |
 | 🔴 Rojo | mayor a $1.000 | Alerta |
 
-Los dos límites se cambian en **Configuración**. Se aplica en la bitácora, acción prioritaria, CPR histórico y estadísticas.
-
-## Fuente de datos: carpeta de Google Drive
-
-La app lee una carpeta de Drive que se llena cada día (Google Sheets, Excel `.xlsx` o `.csv`) y carga
-gasto y mensajes por tienda y por día. Cada archivo se lee una sola vez; si se modifica, se vuelve a leer.
-
-- **Conexión:** cuenta de servicio de Google con permiso de **solo lectura** (pasos dentro de Configuración).
-- **Columnas:** se detectan solas (`Tienda / Nombre de la cuenta / Campaña`, `Fecha / Día / Inicio del informe`,
-  `Gasto / Importe gastado`, `Mensajes / Resultados / Conversaciones`). Si no, se indican a mano.
-- **Tienda:** de la columna de tienda/campaña (por nombre, código o **alias** definido en Tiendas). Si el archivo no
-  la trae, del nombre del archivo. Varias filas de la misma tienda y día (ej. varias campañas) se suman.
-- **Fecha:** de la columna de fecha; si no hay, del nombre del archivo (`10-12-2026`) o del día de subida menos 1.
-- **Automático:** lee la carpeta cada hora (configurable) y también con el botón **⟳ Actualizar datos**.
-- Las filas de "Total" se ignoran. Las tiendas que no se reconocen se avisan para agregarlas o ponerles alias.
+### Lectura de Google Drive
+- Lee **Google Sheets, Excel (.xlsx) y CSV**. Cada archivo se lee una vez; si se modifica, se vuelve a leer.
+- **Automática cada hora** (minuto 5) y con el botón **⟳ Actualizar datos**.
+- **Columnas** detectadas solas: `Tienda / Nombre de la cuenta / Campaña`, `Fecha / Día / Inicio del informe`,
+  `Gasto / Importe gastado`, `Mensajes / Resultados / Conversaciones`. Si no, se indican en Configuración.
+- **Tienda:** por nombre, código o **alias** (en Tiendas). Si el archivo no trae columna de tienda, se toma del nombre del archivo.
+  Varias filas de la misma tienda y día se suman. Las filas "Total" se ignoran.
+- **Fecha:** de la columna; si no hay, del nombre del archivo (`10-12-2026`) o del día de subida menos 1.
 
 ## Secciones
 
 | Sección | Qué hace |
 |---|---|
-| 📋 **Bitácora del día** | Tabla tipo hoja de cálculo con las tiendas en **su orden fijo**. Escribes gasto/mensajes/ventas directo en la celda (Enter baja a la siguiente tienda). Calcula el CPR, compara con el día anterior y con el promedio de 7 días, y permite añadir notas de cambio del día. Filtro por día (◀ ▶ / calendario / botón Hoy) y por nombre. |
-| 🔥 **Acción prioritaria** | Las tiendas **ordenadas por CPR más alto**. Arriba de todo, las que gastaron sin recibir mensajes. Cada una trae una sugerencia (sobre objetivo, subió vs 7 días, subió vs ayer, cambios de hoy). |
-| ⭐ **Importantes** | Pendientes rápidos. **Se guardan solo en la caché del navegador (localStorage), no en la base de datos.** |
-| 📈 **CPR histórico** | Matriz tienda × día (7/14/30/60 días) con **mini gráfica de tendencia** y etiqueta **▲ Sube / ▼ Baja / ● Estable** (regresión lineal del periodo). Se puede ordenar por peor tendencia. |
-| 💬 **Mensajes histórico** | Igual, pero con los mensajes (y aquí subir es bueno). |
-| 🛠️ **Historial de cambios** | Todas las notas con filtros, y una columna de **efecto**: CPR de los 3 días antes frente a los 3 días después del cambio. |
-| 📊 **Estadísticas** | KPIs frente al periodo anterior, gráficas diarias de gasto/CPR/mensajes, tabla por tienda (CPR mín/máx, variación, conversión, costo por venta, ROAS), por día de la semana y mejores/peores días. |
-| 💰 **Presupuesto** | Presupuesto mensual por tienda: gastado, % de uso, restante, ritmo diario, **diario sugerido** y proyección de cierre. |
-| 🗂️ **Registro** | Consulta rápida de todos los datos diarios (filtros y exportación a CSV), **importación pegando desde Google Sheets**, y el log de movimientos (todo lo que se crea, cambia, sincroniza o borra). |
-| 🏪 **Tiendas** | Agregar varias a la vez (una por línea), ordenar arrastrando o con ▲▼, CPR objetivo, IDs de Meta/Pancake/app de ventas, activar/desactivar. |
-| ⚙️ **Configuración** | Umbrales del semáforo, carpeta de Google Drive (probar conexión, leer archivos, ver qué se cargó) y, opcionalmente, Meta / Pancake / app de ventas. |
+| 📋 Bitácora del día | Tiendas en su orden fijo, edición tipo hoja de cálculo, CPR con semáforo, vs día anterior y promedio 7 días, notas del día. |
+| 🔥 Acción prioritaria | Tiendas ordenadas por CPR más alto (primero las que gastan sin mensajes) con sugerencias. |
+| ⭐ Importantes | Pendientes rápidos, solo en la caché del navegador. |
+| 📈 CPR histórico | Matriz tienda × día con colores, mini gráfica de tendencia y ▲ Sube / ▼ Baja / ● Estable. |
+| 💬 Mensajes histórico | Igual, con mensajes. |
+| 🛠️ Historial de cambios | Notas con filtros y efecto en el CPR (3 días antes vs 3 después). |
+| 📊 Estadísticas | KPIs vs periodo anterior, gráficas, tabla por tienda, por día de semana, mejores/peores días. |
+| 💰 Presupuesto | Presupuesto mensual, uso, ritmo, diario sugerido y proyección. |
+| 🗂️ Registro | Consulta y exportación CSV, importar desde Sheets, log de todos los movimientos. |
+| 🏪 Tiendas | Agregar, ordenar (arrastrar / ▲▼), alias para Drive, activar/desactivar. |
+| ⚙️ Configuración | Semáforo, carpeta de Drive, columnas, probar y leer archivos. |
 
-### Migrar desde Google Sheets
-En Sheets organiza columnas `Tienda | Fecha | Gasto | Mensajes | (Ventas) | (Monto)`, copia y pega en
-**Registro → Importar**. Acepta `10/12/2026`, `$ 85.000`, `1.234,56`, etc.
-
----
-
-## Estructura del sistema
+## Estructura
 
 ```
-Bitacora/
-├── server.js               Servidor HTTP + API REST (sin dependencias)
-├── src/
-│   ├── db.js               Esquema SQLite, registro de movimientos, configuración
-│   ├── drive.js            Lectura de la carpeta de Google Drive (cuenta de servicio, solo lectura)
-│   ├── archivos.js         Lectores de CSV y Excel (.xlsx) sin dependencias
-│   ├── integraciones.js    Conectores Meta Ads, Pancake, app de ventas + sincronización
-│   └── util.js             Fechas locales y lectura de números con formato
-├── public/                 Frontend (HTML + CSS + JS, sin frameworks)
-│   ├── index.html
-│   ├── styles.css          Tema claro/oscuro
-│   ├── app.js              Todas las secciones
-│   └── js/ (util.js, graficos.js)  Gráficas SVG, mini tendencias
-├── scripts/demo.js         Datos de ejemplo
-└── data/bitacora.db        Base de datos (se crea sola)
+docs/                         Página (GitHub Pages)
+├── index.html, styles.css, app.js
+└── js/
+    ├── config.js             URL y clave pública de Supabase
+    ├── datos.js              Acceso a Supabase (consultas, sesión, función de Drive)
+    ├── util.js, graficos.js  Formatos, gráficas SVG y mini tendencias
+supabase/
+├── schema.sql                Tablas, RLS, triggers, tarea programada
+└── functions/drive-sync/     Edge Function que lee Google Drive
 ```
 
-Navegador ⇄ API JSON (`/api/...`) ⇄ SQLite. Las llamadas a Meta/Pancake/ventas salen **del servidor**,
-así los tokens nunca llegan al navegador.
-
-### API
-
-| Método | Ruta | Uso |
-|---|---|---|
-| GET | `/api/tablero?dia=YYYY-MM-DD` | Bitácora del día (datos de dia-1, día previo, prom. 7d, notas del día) |
-| GET/PUT | `/api/metricas` | Consultar rango / guardar un dato (tienda + fecha) |
-| POST | `/api/metricas/importar` | Pegar filas desde Sheets |
-| GET/POST/PUT/DELETE | `/api/tiendas`, `/api/tiendas/:id`, `POST /api/tiendas/orden` | Tiendas y orden |
-| GET/POST/DELETE | `/api/notas` | Notas de cambios |
-| GET/PUT | `/api/presupuesto?mes=YYYY-MM` | Presupuesto mensual |
-| GET | `/api/registro` | Log de movimientos |
-| GET/PUT | `/api/config` | Integraciones |
-| POST | `/api/sync` | Sincronizar un día desde las APIs |
-
-## Base de datos
+### Base de datos
 
 ```
-tiendas 1───* metricas_diarias      (UNA fila por tienda y día; UNIQUE(tienda_id, fecha))
+tiendas 1───* metricas_diarias   (UNA fila por tienda y día; cpr = gasto/mensajes, columna calculada)
    │ 1───* notas_cambios         (tienda + día del cambio)
-   │ 1───* presupuestos          (tienda + mes; UNIQUE(tienda_id, mes))
-   └ 0───* registro              (log crudo de todo; JSON en "datos")
-configuracion (clave/valor)
-archivos_drive (archivos ya leídos: id, nombre, modificado, estado, filas)
+   │ 1───* presupuestos          (tienda + mes)
+registro          (log automático de todo, lo llenan triggers)
+configuracion     (semáforo, carpeta de Drive, columnas)
+archivos_drive    (archivos ya leídos)
+privado.ajustes   (token interno de la tarea programada; no expuesto a la API)
 ```
 
-| Tabla | Columnas clave |
-|---|---|
-| `tiendas` | `nombre` (único), `orden` (posición fija), `activa`, `cpr_objetivo`, `meta_ad_account_id`, `pancake_page_id`, `ventas_ref` |
-| `metricas_diarias` | `fecha` = día al que **pertenecen** los datos, `gasto`, `mensajes`, `ventas`, `monto_ventas`, `cpr` (**columna calculada** = gasto/mensajes), `fuente` |
-| `notas_cambios` | `tienda_id`, `fecha` (día del cambio), `tipo`, `descripcion` |
-| `presupuestos` | `tienda_id`, `mes` (YYYY-MM), `monto` |
-| `registro` | `fecha_hora`, `entidad`, `accion`, `tienda_id`, `fecha_datos`, `datos` (JSON) |
-
-Índices en `metricas_diarias(fecha)`, `(fecha, cpr)`, `notas_cambios(tienda_id, fecha)` y `registro(...)` para
-que las consultas por día/tienda sean inmediatas aunque haya años de datos.
-
----
-
-## ¿Pancake o la app de ventas? Pros y contras
-
-El **gasto siempre debe venir de Meta Ads**: es lo que realmente te cobran. La duda es de dónde sacar el **resultado**.
-
-### Pancake (mensajes / conversaciones)
-**Pros**
-- Cuenta **conversaciones reales que llegaron a la bandeja**, no lo que Meta atribuye. Evita inflar con clics que nunca escribieron.
-- Coincide con lo que ve tu equipo de ventas al atender.
-- Es justo la métrica de tu CPR actual (costo por mensaje), así que no cambia la forma de trabajar.
-
-**Contras**
-- **No sabe qué conversación vino de qué anuncio** con precisión: también cuenta mensajes orgánicos, de clientes recurrentes o de otras campañas. Si una página tiene varias tiendas o tráfico orgánico, el CPR sale más bajo de lo real.
-- La API pública es menos documentada y estable que la de Meta; puede cambiar la ruta y hay límites de peticiones.
-- Un mensaje no es una venta: una tienda puede tener CPR bajo y vender poco.
-
-### App de ventas (ventas reales)
-**Pros**
-- Mide lo que **importa al negocio**: permite calcular **costo por venta (CPA)**, conversión mensaje→venta y **ROAS** (todo esto ya está en Estadísticas).
-- Detecta tiendas con CPR "bueno" que en realidad no venden (mensajes de mala calidad).
-- Mejor base para decidir **presupuesto**.
-
-**Contras**
-- Las ventas llegan **con retraso** (un mensaje de hoy puede cerrarse en 2–3 días), así que el dato de ayer cambia y no sirve para reaccionar en el día.
-- La atribución tienda/campaña depende de que el vendedor registre bien la venta.
-- Hay que conocer su API (no sé cuál es; por eso el conector es genérico y configurable).
-- Menos volumen = más ruido: con 3–5 ventas al día un día malo parece desastre.
-
-### Recomendación
-**Usar las dos, cada una para lo suyo** (la base de datos ya está lista para eso):
-1. **Gasto → Meta.**
-2. **Mensajes → Meta o Pancake** para el CPR diario y la *Acción prioritaria* (reacción rápida). Empieza con Meta (más simple y estable) y compara unas semanas contra Pancake; si la diferencia es grande, cambia la fuente en Integraciones.
-3. **Ventas → app de ventas** para Estadísticas y Presupuesto (decisiones semanales y mensuales: costo por venta, ROAS).
-
-Así no pierdes la velocidad del CPR y ganas la verdad de las ventas.
-
-## Publicarla como página web
-1. Define `BITACORA_CLAVE` (y usa HTTPS: Render, Railway, un VPS con Caddy/Nginx…).
-2. Necesitas un servidor que mantenga el archivo `data/` (disco persistente).
-3. Programa una sincronización diaria (cron) con `POST /api/sync` si usas las APIs.
+## Probar la página en tu PC
+```bash
+cd docs
+python -m http.server 8000     # abre http://localhost:8000
+```
