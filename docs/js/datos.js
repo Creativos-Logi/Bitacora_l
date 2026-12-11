@@ -18,7 +18,8 @@ export const cerrarSesion = () => sb.auth.signOut();
 const ok = ({ data, error }) => {
   if (error) {
     if (/duplicate key|unique/i.test(error.message)) throw new Error('Ya existe un registro con ese nombre/fecha');
-    if (/JWT|not authenticated|permission denied/i.test(error.message)) throw new Error('Tu sesión expiró. Vuelve a iniciar sesión.');
+    if (/JWT expired|invalid JWT|not authenticated/i.test(error.message)) throw new Error('Tu sesión expiró. Vuelve a iniciar sesión.');
+    if (/permission denied/i.test(error.message)) throw new Error(`La base de datos no dio permiso (${error.message}). Ejecuta supabase/migraciones/003_permisos.sql en Supabase.`);
     throw new Error(error.message);
   }
   return data;

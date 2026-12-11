@@ -232,3 +232,23 @@ alter table public.metricas_diarias add column if not exists pendientes   intege
 -- Crear automáticamente las líneas nuevas que aparezcan en los archivos
 insert into public.configuracion (clave, valor) values ('drive_crear_tiendas', '1')
 on conflict (clave) do nothing;
+
+-- ---------------------------------------------------------------- permisos explícitos (migración 003)
+grant usage on schema public to authenticated, service_role;
+
+-- Usuarios con sesión iniciada (la página)
+grant select, insert, update, delete on
+  public.tiendas, public.metricas_diarias, public.notas_cambios,
+  public.presupuestos, public.configuracion
+to authenticated;
+grant select on public.registro, public.archivos_drive to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant execute on function public.reordenar_tiendas(bigint[]) to authenticated;
+
+-- La función de Drive (usa la service_role)
+grant all on all tables in schema public to service_role;
+grant usage, select on all sequences in schema public to service_role;
+grant execute on function public.token_cron_valido(text) to service_role;
+
+-- Los usuarios anónimos siguen sin acceso a nada
+revoke all on all tables in schema public from anon;
