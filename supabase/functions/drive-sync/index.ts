@@ -228,20 +228,32 @@ async function drive(ruta: string, binario = false) {
 
 const idCarpeta = (txt = '') => txt.match(/folders\/([\w-]+)/)?.[1] || txt.match(/[?&]id=([\w-]+)/)?.[1] || txt.trim();
 
-type Archivo = { id: string; name: string; mimeType: string; modifiedTime: string };
+type Archivo = { id: string; name: string; mimeType: string; modifiedTime: string; ruta?: string };
+const CARPETA = 'application/vnd.google-apps.folder';
 
+// Recorre la carpeta raíz y TODAS sus subcarpetas (meses, años…), hasta 6 niveles.
 async function listar(cfg: Record<string, string>): Promise<Archivo[]> {
-  const carpeta = idCarpeta(cfg.drive_carpeta || '');
-  if (!carpeta) throw new Error('Falta el enlace de la carpeta de Drive (Configuración)');
+  const raiz = idCarpeta(cfg.drive_carpeta || '');
+  if (!raiz) throw new Error('Falta el enlace de la carpeta de Drive (Configuración)');
   const archivos: Archivo[] = [];
-  let pagina = '';
-  do {
-    const q = encodeURIComponent(`'${carpeta}' in parents and trashed = false and mimeType != 'application/vnd.google-apps.folder'`);
-    const j = await drive(`/files?q=${q}&fields=nextPageToken,files(id,name,mimeType,modifiedTime)&orderBy=modifiedTime desc&pageSize=200&supportsAllDrives=true&includeItemsFromAllDrives=true${pagina ? `&pageToken=${pagina}` : ''}`);
-    archivos.push(...j.files);
-    pagina = j.nextPageToken;
-  } while (pagina && archivos.length < 2000);
-  return archivos;
+  const cola = [{ id: raiz, ruta: '', nivel: 0 }];
+  while (cola.length) {
+    const carpeta = cola.shift()!;
+    let pagina = '';
+    do {
+      const q = encodeURIComponent(`'${carpeta.id}' in parents and trashed = false`);
+      const j = await drive(`/files?q=${q}&fields=nextPageToken,files(id,name,mimeType,modifiedTime)&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true${pagina ? `&pageToken=${pagina}` : ''}`);
+      for (const f of j.files as Archivo[]) {
+        if (f.mimeType === CARPETA) {
+          if (carpeta.nivel < 6) cola.push({ id: f.id, ruta: `${carpeta.ruta}${f.name}/`, nivel: carpeta.nivel + 1 });
+        } else archivos.push({ ...f, ruta: `${carpeta.ruta}${f.name}` });
+      }
+      pagina = j.nextPageToken;
+    } while (pagina);
+    if (archivos.length > 5000) break;
+  }
+  // Más reciente primero
+  return archivos.sort((a, b) => (a.modifiedTime < b.modifiedTime ? 1 : -1));
 }
 
 async function descargarFilas(a: Archivo): Promise<Fila[] | null> {
@@ -254,83 +266,187 @@ async function descargarFilas(a: Archivo): Promise<Fila[] | null> {
 }
 
 // ---------------------------------------------------------------- interpretación
+// El orden importa: "linea" va antes que "tienda" para que, en el formato Trafficker,
+// la línea sea la tienda de la bitácora y la columna "tienda" quede como grupo.
 const SINONIMOS: Record<string, string[]> = {
-  tienda: ['tienda', 'nombre de la tienda', 'nombre de la cuenta', 'cuenta publicitaria', 'cuenta', 'nombre de la pagina', 'pagina', 'marca', 'store', 'account name', 'nombre de la campana', 'campana', 'campaign name'],
+  tienda: ['linea', 'nombre de la tienda', 'tienda', 'nombre de la cuenta', 'cuenta publicitaria', 'cuenta', 'nombre de la pagina', 'pagina', 'store', 'account name', 'nombre de la campana', 'campana', 'campaign name'],
+  numero: ['numero', 'telefono', 'whatsapp', 'celular'],
+  grupo: ['tienda', 'marca', 'grupo'],
+  coordinador: ['coordinador'],
+  trafiker: ['trafiker', 'trafficker', 'traffiker', 'trafiquer'],
+  producto: ['producto'],
+  bpo: ['bpo'],
+  estado: ['estado'],
   fecha: ['fecha', 'dia', 'inicio del informe', 'date', 'day', 'reporting starts'],
+  presupuesto: ['presupuesto', 'budget'],
   gasto: ['gasto', 'importe gastado', 'inversion', 'amount spent', 'spend', 'costo total', 'valor gastado'],
   mensajes: ['mensajes', 'conversaciones con mensajes iniciadas', 'conversaciones', 'resultados', 'results', 'messaging conversations started', 'leads', 'chats'],
+  cantadas: ['cantadas'],
+  cargadas: ['cargadas'],
+  entregas: ['entregas', 'entrega'],
+  devoluciones: ['devoluciones', 'devolucion'],
+  pendientes: ['pendientes'],
   ventas: ['ventas', 'pedidos', 'ordenes', 'compras', 'orders', 'sales'],
 };
+const MANUAL: Record<string, string> = {
+  tienda: 'drive_col_tienda', fecha: 'drive_col_fecha', gasto: 'drive_col_gasto', mensajes: 'drive_col_mensajes', ventas: 'drive_col_ventas',
+};
+const ATRIBUTOS = ['grupo', 'coordinador', 'trafiker', 'producto', 'bpo'] as const;
+const CONTEOS = ['ventas', 'cantadas', 'cargadas', 'entregas', 'devoluciones', 'pendientes'] as const;
 
 function detectarColumnas(filas: Fila[], cfg: Record<string, string>) {
-  const manual: Record<string, string | undefined> = {
-    tienda: cfg.drive_col_tienda, fecha: cfg.drive_col_fecha, gasto: cfg.drive_col_gasto,
-    mensajes: cfg.drive_col_mensajes, ventas: cfg.drive_col_ventas,
-  };
   let mejor = { fila: -1, cols: {} as Record<string, number>, puntaje: 0 };
   for (let i = 0; i < Math.min(10, filas.length); i++) {
     const enc = filas[i].map(norm);
     const cols: Record<string, number> = {};
     for (const [campo, lista] of Object.entries(SINONIMOS)) {
-      if (manual[campo]) {
-        const j = enc.indexOf(norm(manual[campo]));
+      const manual = MANUAL[campo] && cfg[MANUAL[campo]];
+      if (manual) {
+        const j = enc.indexOf(norm(manual));
         if (j >= 0) cols[campo] = j;
         continue;
       }
+      // Primer sinónimo que aparezca al INICIO de un encabezado libre (ignora "costo por resultado"…)
       for (const s of lista) {
-        const j = enc.findIndex((h, k) => h.startsWith(s) && !h.includes(' por ') && !Object.values(cols).includes(k));
+        const j = enc.findIndex((h, k) => (h === s || h.startsWith(`${s} `) || h.startsWith(`${s}_`) || h.startsWith(`${s}(`) || h.startsWith(s))
+          && !h.includes(' por ') && !Object.values(cols).includes(k));
         if (j >= 0) { cols[campo] = j; break; }
       }
     }
-    const puntaje = Object.keys(cols).length + (cols.gasto !== undefined ? 1 : 0) + (cols.mensajes !== undefined ? 1 : 0);
+    const puntaje = Object.keys(cols).length + (cols.gasto !== undefined ? 2 : 0) + (cols.mensajes !== undefined ? 2 : 0);
     if (puntaje > mejor.puntaje) mejor = { fila: i, cols, puntaje };
   }
   return { filaEncabezado: mejor.fila, columnas: mejor.cols, encabezados: mejor.fila >= 0 ? filas[mejor.fila] : [] };
 }
 
-async function buscadorTiendas() {
-  const { data, error } = await db.from('tiendas').select('id, nombre, codigo, alias');
-  if (error) throw error;
-  const claves = data.flatMap((t) => [t.nombre, t.codigo, ...(t.alias || '').split(',')]
-    .map(norm).filter(Boolean).map((k) => ({ k, id: t.id as number })))
-    .sort((a, b) => b.k.length - a.k.length);
-  return (texto: unknown) => {
-    const n = norm(texto);
-    if (!n) return null;
-    return (claves.find((c) => c.k === n) || claves.find((c) => n.includes(c.k)))?.id ?? null;
-  };
+// Fecha en el nombre: Trafficker_10122026, 10-12-2026, 2026-12-10…
+function fechaDeNombre(nombre: string): string | null {
+  const m = nombre.match(/(\d{4}-\d{2}-\d{2})|(\d{1,2}[-_.]\d{1,2}[-_.]\d{4})/);
+  if (m) return parsearFecha((m[1] || m[2]).replace(/[_.]/g, '-'));
+  const p = nombre.match(/(?:^|\D)(\d{2})(\d{2})(\d{4})(?:\D|$)/); // DDMMAAAA pegado
+  if (p && Number(p[2]) >= 1 && Number(p[2]) <= 12 && Number(p[1]) >= 1 && Number(p[1]) <= 31) return `${p[3]}-${p[2]}-${p[1]}`;
+  return null;
 }
 
-type Metrica = { tienda_id: number; fecha: string; gasto: number; mensajes: number; ventas?: number };
+type FilaDatos = {
+  nombre: string; numero: string; fecha: string; estado: string;
+  attrs: Record<string, string>; valores: Record<string, number | null>;
+};
 
-function interpretar(filas: Fila[], a: Archivo, cfg: Record<string, string>, tiendaDe: (t: unknown) => number | null) {
-  const { filaEncabezado, columnas: c } = detectarColumnas(filas, cfg);
+// Convierte las filas del archivo en registros limpios (sin tocar la base de datos).
+function extraer(filas: Fila[], a: Archivo, cfg: Record<string, string>) {
+  const { filaEncabezado, columnas: c, encabezados } = detectarColumnas(filas, cfg);
   if (filaEncabezado < 0 || c.gasto === undefined) throw new Error('No encontré la columna de gasto');
   if (c.mensajes === undefined) throw new Error('No encontré la columna de mensajes/resultados');
-  const desfase = Number(cfg.drive_desfase ?? 1);
   const zona = cfg.zona_horaria || 'America/Bogota';
-  const nombreFecha = a.name.match(/(\d{4}-\d{2}-\d{2})|(\d{1,2}[-_.]\d{1,2}[-_.]\d{4})/);
-  const fechaRespaldo = (nombreFecha && parsearFecha((nombreFecha[1] || nombreFecha[2]).replace(/[_.]/g, '-'))) ||
-    sumarDias(new Date(a.modifiedTime).toLocaleDateString('sv-SE', { timeZone: zona }), -desfase);
-  const tiendaArchivo = tiendaDe(a.name.replace(/\.[^.]+$/, ''));
-  const acumulado = new Map<string, Metrica>();
-  const sinTienda = new Set<string>();
+  const fechaRespaldo = fechaDeNombre(a.name) ||
+    sumarDias(new Date(a.modifiedTime).toLocaleDateString('sv-SE', { timeZone: zona }), -Number(cfg.drive_desfase ?? 1));
+  const nombreArchivo = a.name.replace(/\.[^.]+$/, '');
+  const salida: FilaDatos[] = [];
+  const txt = (f: Fila, k: string) => (c[k] !== undefined ? String(f[c[k]] ?? '').trim() : '');
   for (const f of filas.slice(filaEncabezado + 1)) {
     const primera = norm(f[0]);
     if (/^(total|resultados de|totales)/.test(primera)) continue;
-    const textoTienda = c.tienda !== undefined ? f[c.tienda] : '';
-    const tiendaId = (textoTienda && tiendaDe(textoTienda)) || tiendaArchivo;
-    if (!tiendaId) { if (textoTienda) sinTienda.add(String(textoTienda)); continue; }
+    const nombre = txt(f, 'tienda');
+    let numero = txt(f, 'numero');
+    if (/^\d+(\.0+)?$/.test(numero)) numero = numero.replace(/\.0+$/, '');
+    if (!nombre && !numero && !f.some((x) => String(x).trim())) continue;
     const cruda = c.fecha !== undefined ? f[c.fecha] : '';
-    const fecha = fechaDeSerieExcel(cruda) || parsearFecha(String(cruda).slice(0, 10)) || fechaRespaldo;
-    const k = `${tiendaId}|${fecha}`;
-    const m = acumulado.get(k) || { tienda_id: tiendaId, fecha, gasto: 0, mensajes: 0, ...(c.ventas !== undefined ? { ventas: 0 } : {}) };
-    m.gasto += parsearNumero(f[c.gasto]) || 0;
-    m.mensajes += parsearNumero(f[c.mensajes]) || 0;
-    if (c.ventas !== undefined) m.ventas = (m.ventas || 0) + (parsearNumero(f[c.ventas]) || 0);
+    // Solo las columnas que EXISTEN en el archivo (así no se borran datos escritos a mano)
+    const valores: Record<string, number | null> = { gasto: parsearNumero(f[c.gasto]), mensajes: parsearNumero(f[c.mensajes]) };
+    for (const k of ['presupuesto', ...CONTEOS]) if (c[k] !== undefined) valores[k] = parsearNumero(f[c[k]]);
+    if (!nombre && !numero && valores.gasto == null && valores.mensajes == null) continue;
+    salida.push({
+      nombre: nombre || nombreArchivo, numero, estado: txt(f, 'estado').toUpperCase(),
+      fecha: fechaDeSerieExcel(cruda) || parsearFecha(String(cruda).slice(0, 10)) || fechaRespaldo,
+      attrs: Object.fromEntries(ATRIBUTOS.map((k) => [k, txt(f, k)]).filter(([, v]) => v)),
+      valores,
+    });
+  }
+  return { registros: salida, columnas: Object.fromEntries(Object.entries(c).map(([k, i]) => [k, String(encabezados[i])])), conTienda: c.tienda !== undefined };
+}
+
+type Tienda = { id: number; nombre: string; codigo: string | null; alias: string | null; orden: number } & Record<string, unknown>;
+
+// Mantiene en memoria las tiendas y las busca por número, nombre o alias.
+class Tiendas {
+  lista: Tienda[] = [];
+  static async cargar() {
+    const t = new Tiendas();
+    const { data, error } = await db.from('tiendas').select('*').order('orden');
+    if (error) throw error;
+    t.lista = data as Tienda[];
+    return t;
+  }
+  buscar(nombre: string, numero: string): Tienda | null {
+    if (numero) {
+      const porNumero = this.lista.find((t) => t.codigo && String(t.codigo) === numero);
+      if (porNumero) return porNumero;
+    }
+    const n = norm(nombre);
+    if (!n) return null;
+    const claves = this.lista.flatMap((t) => [t.nombre, ...(t.alias || '').split(',')].map(norm).filter(Boolean).map((k) => ({ k, t })));
+    return claves.find((c) => c.k === n)?.t ||
+      claves.sort((a, b) => b.k.length - a.k.length).find((c) => c.k.length > 3 && n.includes(c.k))?.t || null;
+  }
+  // Crea las líneas que no existen y actualiza grupo/coordinador/etc. de las existentes.
+  async asegurar(registros: FilaDatos[], crear: boolean) {
+    let orden = Math.max(0, ...this.lista.map((t) => t.orden || 0));
+    const nuevas: Record<string, unknown>[] = [];
+    const vistos = new Set<string>();
+    for (const r of registros) {
+      const clave = r.numero || norm(r.nombre);
+      if (vistos.has(clave)) continue;
+      vistos.add(clave);
+      const t = this.buscar(r.nombre, r.numero);
+      const datos: Record<string, unknown> = { ...r.attrs, ...(r.estado ? { estado_linea: r.estado } : {}) };
+      if (!t) {
+        if (crear) nuevas.push({ nombre: r.nombre, codigo: r.numero || null, orden: ++orden, ...datos });
+        continue;
+      }
+      if (r.numero && !t.codigo) datos.codigo = r.numero;
+      const cambios = Object.fromEntries(Object.entries(datos).filter(([k, v]) => t[k] !== v));
+      if (Object.keys(cambios).length) {
+        const { error } = await db.from('tiendas').update(cambios).eq('id', t.id);
+        if (!error) Object.assign(t, cambios);
+      }
+    }
+    if (nuevas.length) {
+      // Evita choque de nombre: si ya existe una tienda con ese nombre, agrega el número
+      const usados = new Set(this.lista.map((t) => t.nombre.toLowerCase()));
+      for (const n of nuevas) {
+        if (usados.has(String(n.nombre).toLowerCase())) n.nombre = `${n.nombre} (${n.codigo || orden})`;
+        usados.add(String(n.nombre).toLowerCase());
+      }
+      const { data, error } = await db.from('tiendas').insert(nuevas).select('*');
+      if (error) throw new Error(`No pude crear tiendas: ${error.message}`);
+      this.lista.push(...(data as Tienda[]));
+    }
+    return nuevas.map((n) => String(n.nombre));
+  }
+}
+
+// Agrupa por tienda y día (si una línea aparece en varias filas, se suman).
+function agrupar(registros: FilaDatos[], tiendas: Tiendas) {
+  const acumulado = new Map<string, Record<string, unknown>>();
+  const sinTienda = new Set<string>();
+  for (const r of registros) {
+    const t = tiendas.buscar(r.nombre, r.numero);
+    if (!t) { sinTienda.add(r.nombre || r.numero); continue; }
+    const k = `${t.id}|${r.fecha}`;
+    const m = acumulado.get(k) || { tienda_id: t.id, fecha: r.fecha };
+    for (const [campo, v] of Object.entries(r.valores)) {
+      if (v == null && m[campo] !== undefined) continue;
+      m[campo] = v == null ? (m[campo] ?? null) : Number(m[campo] || 0) + v;
+    }
     acumulado.set(k, m);
   }
-  const metricas = [...acumulado.values()].map((m) => ({ ...m, gasto: Math.round(m.gasto * 100) / 100, mensajes: Math.round(m.mensajes) }));
+  const metricas = [...acumulado.values()].map((m) => {
+    const fila: Record<string, unknown> = { ...m, gasto: Math.round(Number(m.gasto || 0) * 100) / 100, mensajes: Math.round(Number(m.mensajes || 0)) };
+    for (const k of CONTEOS) if (fila[k] != null) fila[k] = Math.round(Number(fila[k]));
+    if (fila.presupuesto != null) fila.presupuesto = Math.round(Number(fila.presupuesto) * 100) / 100;
+    return fila;
+  });
   return { metricas, sinTienda: [...sinTienda] };
 }
 
@@ -341,24 +457,31 @@ async function leerConfig() {
   return Object.fromEntries(data.map((f) => [f.clave, f.valor ?? '']));
 }
 
+const esHoja = (a: Archivo) => a.mimeType === SHEET || a.mimeType === XLSX || /\.(xlsx|csv|tsv|txt)$/i.test(a.name);
+
 async function sincronizar(forzar: boolean) {
   const cfg = await leerConfig();
-  const archivos = await listar(cfg);
-  const tiendaDe = await buscadorTiendas();
+  const archivos = (await listar(cfg)).filter(esHoja);
+  const tiendas = await Tiendas.cargar();
   const { data: previos } = await db.from('archivos_drive').select('id, modificado');
-  const vistos = new Map((previos || []).map((a) => [a.id, a.modificado]));
-  const pendientes = [...archivos].reverse() // del más viejo al más nuevo: gana el más reciente
-    .filter((a) => forzar || vistos.get(a.id) !== a.modifiedTime);
-  const res = { revisados: archivos.length, procesados: [] as unknown[], omitidos: archivos.length - pendientes.length,
-    pendientes: Math.max(0, pendientes.length - MAX_ARCHIVOS), errores: [] as string[], sinTienda: new Set<string>() };
+  const vistos = new Map((previos || []).map((x) => [x.id, x.modificado]));
+  // Del más viejo al más nuevo: si un día se repite, gana el archivo más reciente.
+  const pendientes = [...archivos].reverse().filter((a) => forzar || vistos.get(a.id) !== a.modifiedTime);
+  const res = {
+    revisados: archivos.length, procesados: [] as unknown[], omitidos: archivos.length - pendientes.length,
+    pendientes: Math.max(0, pendientes.length - MAX_ARCHIVOS), errores: [] as string[],
+    sinTienda: new Set<string>(), tiendasCreadas: [] as string[],
+  };
   const marcar = (a: Archivo, estado: string, filas: number, detalle: string | null) =>
-    db.from('archivos_drive').upsert({ id: a.id, nombre: a.name, modificado: a.modifiedTime, estado, filas, detalle, procesado_en: new Date().toISOString() });
+    db.from('archivos_drive').upsert({ id: a.id, nombre: a.ruta || a.name, modificado: a.modifiedTime, estado, filas, detalle, procesado_en: new Date().toISOString() });
 
   for (const a of pendientes.slice(0, MAX_ARCHIVOS)) {
     try {
       const filas = await descargarFilas(a);
       if (!filas) { await marcar(a, 'ignorado', 0, `Tipo no soportado: ${a.mimeType}`); continue; }
-      const { metricas, sinTienda } = interpretar(filas, a, cfg, tiendaDe);
+      const { registros } = extraer(filas, a, cfg);
+      res.tiendasCreadas.push(...await tiendas.asegurar(registros, cfg.drive_crear_tiendas !== '0'));
+      const { metricas, sinTienda } = agrupar(registros, tiendas);
       sinTienda.forEach((s) => res.sinTienda.add(s));
       if (metricas.length) {
         const { error } = await db.from('metricas_diarias')
@@ -366,39 +489,45 @@ async function sincronizar(forzar: boolean) {
         if (error) throw new Error(error.message);
       }
       await marcar(a, 'ok', metricas.length, sinTienda.length ? `Sin tienda: ${sinTienda.join(', ')}` : null);
-      res.procesados.push({ archivo: a.name, filas: metricas.length, fechas: [...new Set(metricas.map((m) => m.fecha))].sort() });
+      res.procesados.push({ archivo: a.ruta || a.name, filas: metricas.length, fechas: [...new Set(metricas.map((m) => m.fecha))].sort() });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       await marcar(a, 'error', 0, msg);
-      res.errores.push(`${a.name}: ${msg}`);
+      res.errores.push(`${a.ruta || a.name}: ${msg}`);
     }
   }
-  await db.from('registro').insert({ entidad: 'sync', accion: 'drive', usuario: 'sistema',
-    datos: JSON.stringify({ procesados: res.procesados.length, errores: res.errores.length, pendientes: res.pendientes }) });
+  await db.from('registro').insert({ entidad: 'sync', accion: 'drive', usuario: 'sistema', datos: JSON.stringify({
+    procesados: res.procesados.length, errores: res.errores.length, pendientes: res.pendientes, tiendas_creadas: res.tiendasCreadas.length }) });
   return { ...res, sinTienda: [...res.sinTienda] };
 }
 
+// Vista previa sin guardar nada: qué archivos hay y cómo se leería el más reciente.
 async function probar() {
   const cfg = await leerConfig();
   const c = credenciales();
-  const archivos = await listar(cfg);
+  const archivos = (await listar(cfg)).filter(esHoja);
   const salida: Record<string, unknown> = {
     cuenta: c.client_email, total: archivos.length,
-    archivos: archivos.slice(0, 15).map((a) => ({ nombre: a.name, tipo: a.mimeType, modificado: a.modifiedTime })),
+    archivos: archivos.slice(0, 15).map((a) => ({ nombre: a.ruta || a.name, tipo: a.mimeType, modificado: a.modifiedTime })),
   };
-  const primero = archivos.find((a) => a.mimeType === SHEET || /\.(xlsx|csv|tsv|txt)$/i.test(a.name));
+  const primero = archivos[0];
   if (primero) {
     try {
       const filas = (await descargarFilas(primero))!;
-      const det = detectarColumnas(filas, cfg);
-      const r = interpretar(filas, primero, cfg, await buscadorTiendas());
+      const { registros, columnas } = extraer(filas, primero, cfg);
+      const tiendas = await Tiendas.cargar();
+      const nuevas = new Set<string>();
+      const resultado = registros.slice(0, 200).map((r) => {
+        const t = tiendas.buscar(r.nombre, r.numero);
+        if (!t) nuevas.add(r.nombre);
+        return { tienda: t?.nombre || r.nombre, nueva: !t, numero: r.numero, fecha: r.fecha, ...r.attrs, ...r.valores };
+      });
       salida.muestra = {
-        archivo: primero.name, primerasFilas: filas.slice(0, 6), encabezados: det.encabezados,
-        columnas: Object.fromEntries(Object.entries(det.columnas).map(([k, i]) => [k, det.encabezados[i]])),
-        resultado: r.metricas.slice(0, 20), sinTienda: r.sinTienda,
+        archivo: primero.ruta || primero.name, primerasFilas: filas.slice(0, 4), columnas,
+        resultado, total: registros.length, nuevas: [...nuevas], creaTiendas: cfg.drive_crear_tiendas !== '0',
       };
     } catch (e) {
-      salida.muestra = { archivo: primero.name, error: e instanceof Error ? e.message : String(e) };
+      salida.muestra = { archivo: primero.ruta || primero.name, error: e instanceof Error ? e.message : String(e) };
     }
   }
   return salida;

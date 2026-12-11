@@ -65,7 +65,7 @@ export function parsearNumero(v) {
 
 // Los montos (numeric) pueden llegar como texto: se convierten a número.
 const num = (v) => (v == null ? null : Number(v));
-const normM = (m) => ({ ...m, gasto: num(m.gasto) ?? 0, cpr: num(m.cpr), monto_ventas: num(m.monto_ventas) });
+const normM = (m) => ({ ...m, gasto: num(m.gasto) ?? 0, cpr: num(m.cpr), monto_ventas: num(m.monto_ventas), presupuesto: num(m.presupuesto) });
 
 // Supabase devuelve máximo 1000 filas por consulta: esto pide todas por páginas.
 async function todas(armarConsulta) {
@@ -88,7 +88,7 @@ async function metricasRango(desde, hasta, tiendaId) {
     .sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : a.orden - b.orden));
 }
 
-const CAMPOS_TIENDA = ['nombre', 'codigo', 'activa', 'alias'];
+const CAMPOS_TIENDA = ['nombre', 'codigo', 'activa', 'alias', 'grupo', 'coordinador', 'trafiker', 'producto'];
 function limpiarTienda(b) {
   const t = {};
   for (const c of CAMPOS_TIENDA) if (b[c] !== undefined) t[c] = b[c] === '' ? null : b[c];
