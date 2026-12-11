@@ -1,0 +1,14 @@
+{
+  "name": "bitacora",
+  "version": "1.0.0",
+  "description": "Bitácora de pautas en Meta por tienda: CPR, mensajes, cambios, presupuesto y estadísticas",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "demo": "node scripts/demo.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

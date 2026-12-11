@@ -1,0 +1,916 @@
+import {
+  api, esc, dinero, entero, pct, cprDe, hoy, sumarDias, rangoFechas, DIAS, diaSemana,
+  fechaCorta, fechaLarga, diasDelMes, aviso, modal, TIPOS_NOTA,
+} from './js/util.js';
+import { grafico, sparkline, tendencia, etiquetaTendencia } from './js/graficos.js';
+
+// El día de trabajo SIEMPRE arranca en hoy; los datos mostrados son los del día anterior.
+const estado = { dia: hoy(), rangoHist: 14, ordenHist: 'orden', rangoStats: '30', tiendaStats: '' };
+const vista = document.getElementById('vista');
+
+// ------------------------------------------------------------------ comunes
+const opcionesTipo = (sel = '') => Object.entries(TIPOS_NOTA)
+  .map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${v}</option>`).join('');
+
+async function listaTiendas(soloActivas = true) {
+  const t = await api('GET', '/api/tiendas');
+  return soloActivas ? t.filter((x) => x.activa) : t;
+}
+const opcionesTiendas = (tiendas, sel = '', todas = 'Todas las tiendas') =>
+  `${todas ? `<option value="">${todas}</option>` : ''}${tiendas.map((t) => `<option value="${t.id}" ${String(t.id) === String(sel) ? 'selected' : ''}>${esc(t.nombre)}</option>`).join('')}`;
+
+function selectorDia() {
+  return `<div class="fila">
+    <button class="icono" data-dia="-1" title="Día anterior">◀</button>
+    <input type="date" id="dia" value="${estado.dia}">
+    <button class="icono" data-dia="1" title="Día siguiente">▶</button>
+    <button data-dia="hoy" ${estado.dia === hoy() ? 'disabled' : ''}>Hoy</button>
+  </div>`;
+}
+function enlazarDia(recargar) {
+  vista.querySelectorAll('[data-dia]').forEach((b) => b.addEventListener('click', () => {
+    estado.dia = b.dataset.dia === 'hoy' ? hoy() : sumarDias(estado.dia, Number(b.dataset.dia));
+    recargar();
+  }));
+  vista.querySelector('#dia')?.addEventListener('change', (e) => { if (e.target.value) { estado.dia = e.target.value; recargar(); } });
+}
+
+// Semáforo de CPR (umbrales editables en Configuración):
+//   < bueno  -> verde "Muy bueno" · bueno..alerta -> amarillo "Riesgo" · > alerta -> rojo "Alerta"
+const umbrales = () => ({ bueno: Number(estado.cfg?.cpr_bueno) || 700, alerta: Number(estado.cfg?.cpr_alerta) || 1000 });
+function claseCpr(cpr) {
+  if (cpr == null) return '';
+  const u = umbrales();
+  return cpr > u.alerta ? 'c-alerta' : cpr >= u.bueno ? 'c-riesgo' : 'c-ok';
+}
+const leyendaSemaforo = () => {
+  const u = umbrales();
+  return `<span class="leyenda"><span class="c-ok">✔ Muy bueno &lt; ${dinero(u.bueno)}</span>
+    <span class="c-riesgo">● Riesgo ${dinero(u.bueno)}–${dinero(u.alerta)}</span><span class="c-alerta">▲ Alerta &gt; ${dinero(u.alerta)}</span></span>`;
+};
+function estadoCpr({ gasto, mensajes, cpr }) {
+  const u = umbrales();
+  if (gasto > 0 && !mensajes) return { clase: 'critico', texto: '✖ Gasta sin mensajes', nivel: 3 };
+  if (cpr == null) return { clase: 'neutro', texto: '● Sin datos', nivel: -1 };
+  if (cpr > u.alerta) return { clase: 'critico', texto: '▲ Alerta', nivel: 2 };
+  if (cpr >= u.bueno) return { clase: 'aviso', texto: '● Riesgo', nivel: 1 };
+  return { clase: 'ok', texto: '✔ Muy bueno', nivel: 0 };
+}
+
+async function nuevaNota(tienda, fecha) {
+  const v = await modal(`<h3>Nota de cambio · ${esc(tienda.nombre)}</h3>
+    <p class="muted pequeño">Se guarda solo para esta tienda el ${fechaLarga(fecha)}. No afecta otros días ni otras tiendas.</p>
+    <div class="formulario" style="grid-template-columns:1fr">
+      <label class="campo">Tipo de cambio<select name="tipo">${opcionesTipo()}</select></label>
+      <label class="campo">Fecha del cambio<input type="date" name="fecha" value="${fecha}" required></label>
+      <label class="campo">¿Qué hiciste?<textarea name="descripcion" required placeholder="Ej: monté campaña nueva de mensajes con presupuesto $50.000"></textarea></label>
+    </div>`);
+  if (!v) return false;
+  await api('POST', '/api/notas', { tienda_id: tienda.id, ...v });
+  aviso('Nota guardada');
+  return true;
+}
+
+// ------------------------------------------------------------------ 📋 Bitácora del día
+async function vBitacora() {
+  const d = await api('GET', `/api/tablero?dia=${estado.dia}`);
+  const filtro = estado.filtroBitacora || '';
+  vista.innerHTML = `
+    <div class="cabecera">
+      <div><h2>Bitácora del día</h2>
+        <div class="sub">Día de trabajo <b>${fechaLarga(d.dia)}</b> · se llenan los datos del <b>${fechaLarga(d.fecha_datos)}</b></div>
+        <div style="margin-top:6px">${leyendaSemaforo()}</div></div>
+      <div class="fila">${selectorDia()}
+        <input id="buscar" placeholder="Filtrar tienda…" value="${esc(filtro)}">
+        <button id="sync" title="Traer datos de Meta / Pancake / ventas">⟳ Actualizar datos</button></div>
+    </div>
+    <div class="tarjeta tabla-wrap">
+      ${d.tiendas.length ? `<table>
+        <thead><tr><th class="pos">#</th><th>Tienda</th><th class="num">Gasto</th><th class="num">Mensajes</th>
+          <th class="num">CPR</th><th>Estado</th><th class="num">vs día ant.</th><th class="num">CPR 7d</th>
+          <th class="num">Ventas</th><th class="num">Costo/venta</th><th>Cambios de hoy (${fechaCorta(d.dia)})</th></tr></thead>
+        <tbody></tbody><tfoot></tfoot></table>`
+      : '<div class="vacio">Aún no hay tiendas. <a href="#tiendas">Agrega tus tiendas</a> para empezar.</div>'}
+    </div>`;
+  enlazarDia(vBitacora);
+  if (!d.tiendas.length) return;
+
+  const tbody = vista.querySelector('tbody');
+  const tfoot = vista.querySelector('tfoot');
+  const fila = (t, i) => {
+    const m = t.metrica || {};
+    const cpr = cprDe(m.gasto, m.mensajes);
+    const cprPrev = t.previa ? cprDe(t.previa.gasto, t.previa.mensajes) : null;
+    const delta = cpr != null && cprPrev ? (cpr / cprPrev - 1) * 100 : null;
+    const est = estadoCpr({ gasto: m.gasto, mensajes: m.mensajes, cpr });
+    const celda = (campo, val) => `<input class="celda" data-campo="${campo}" inputmode="decimal" value="${val ?? ''}" placeholder="—">`;
+    return `<tr data-id="${t.id}" data-nombre="${esc(t.nombre.toLowerCase())}" ${filtro && !t.nombre.toLowerCase().includes(filtro.toLowerCase()) ? 'hidden' : ''}>
+      <td class="pos">${i + 1}</td>
+      <td><b>${esc(t.nombre)}</b></td>
+      <td class="num">${celda('gasto', m.gasto)}</td>
+      <td class="num">${celda('mensajes', m.mensajes)}</td>
+      <td class="num ${claseCpr(cpr)}"><b>${dinero(cpr)}</b></td>
+      <td><span class="estado ${est.clase}">${est.texto}</span></td>
+      <td class="num ${delta > 0 ? 'delta-mal' : delta < 0 ? 'delta-bien' : ''}">${delta == null ? '—' : `${delta > 0 ? '▲' : '▼'} ${pct(delta)}`}</td>
+      <td class="num muted">${dinero(t.cpr_prom7)}</td>
+      <td class="num">${celda('ventas', m.ventas)}</td>
+      <td class="num">${m.ventas > 0 ? dinero(m.gasto / m.ventas) : '—'}</td>
+      <td><button class="mini" data-nota="${t.id}">+ Nota</button>
+        ${t.notas.map((n) => `<span class="chip-nota" title="${esc(TIPOS_NOTA[n.tipo] || n.tipo)}: ${esc(n.descripcion)}"><span class="tipo">${esc(TIPOS_NOTA[n.tipo] || n.tipo)}</span> ${esc(n.descripcion)}</span>`).join('')}</td>
+    </tr>`;
+  };
+  const pintar = () => {
+    tbody.innerHTML = d.tiendas.map(fila).join('');
+    const tot = d.tiendas.reduce((a, t) => {
+      const m = t.metrica || {};
+      a.g += m.gasto || 0; a.m += m.mensajes || 0; a.v += m.ventas || 0;
+      return a;
+    }, { g: 0, m: 0, v: 0 });
+    tfoot.innerHTML = `<tr><td></td><td>Total</td><td class="num">${dinero(tot.g)}</td><td class="num">${entero(tot.m)}</td>
+      <td class="num">${dinero(cprDe(tot.g, tot.m))}</td><td colspan="3"></td><td class="num">${entero(tot.v)}</td>
+      <td class="num">${tot.v ? dinero(tot.g / tot.v) : '—'}</td><td></td></tr>`;
+  };
+  pintar();
+
+  vista.querySelector('#buscar').addEventListener('input', (e) => {
+    estado.filtroBitacora = e.target.value;
+    const q = e.target.value.toLowerCase();
+    tbody.querySelectorAll('tr').forEach((tr) => (tr.hidden = q && !tr.dataset.nombre.includes(q)));
+  });
+
+  tbody.addEventListener('change', async (e) => {
+    const inp = e.target.closest('input.celda');
+    if (!inp) return;
+    const id = Number(inp.closest('tr').dataset.id);
+    const t = d.tiendas.find((x) => x.id === id);
+    try {
+      t.metrica = await api('PUT', '/api/metricas', { tienda_id: id, fecha: d.fecha_datos, [inp.dataset.campo]: inp.value });
+      const foco = document.activeElement?.dataset?.campo;
+      const focoFila = document.activeElement?.closest?.('tr')?.dataset.id;
+      pintar();
+      const nueva = tbody.querySelector(`tr[data-id="${id}"] input[data-campo="${inp.dataset.campo}"]`);
+      nueva?.classList.add('guardado');
+      if (foco && focoFila) tbody.querySelector(`tr[data-id="${focoFila}"] input[data-campo="${foco}"]`)?.focus();
+    } catch (err) { aviso(err.message, true); }
+  });
+  tbody.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || !e.target.matches('input.celda')) return;
+    const campo = e.target.dataset.campo;
+    const filas = [...tbody.querySelectorAll('tr:not([hidden])')];
+    const i = filas.indexOf(e.target.closest('tr'));
+    e.target.blur();
+    filas[i + (e.shiftKey ? -1 : 1)]?.querySelector(`input[data-campo="${campo}"]`)?.focus();
+  });
+  tbody.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-nota]');
+    if (!b) return;
+    const t = d.tiendas.find((x) => x.id === Number(b.dataset.nota));
+    if (await nuevaNota(t, d.dia)) vBitacora();
+  });
+  vista.querySelector('#sync').addEventListener('click', () => sincronizar(d.fecha_datos, vBitacora));
+}
+
+async function sincronizar(fecha, despues) {
+  aviso(`Sincronizando ${fechaLarga(fecha)}…`);
+  try {
+    const r = await api('POST', '/api/sync', { fecha });
+    if (r.drive?.error) aviso(`Drive: ${r.drive.error}`, true);
+    else if (r.drive) {
+      aviso(`Drive: ${r.drive.procesados.length} archivo(s) nuevos leídos, ${r.drive.omitidos} sin cambios`);
+      if (r.drive.errores.length) aviso(`Drive: ${r.drive.errores.slice(0, 2).join(' · ')}`, true);
+      if (r.drive.sinTienda.length) aviso(`Drive: no reconozco estas tiendas: ${r.drive.sinTienda.slice(0, 5).join(', ')}. Agrégalas o ponles alias.`, true);
+    }
+    const errores = r.resultados.filter((x) => x.errores.length);
+    const ok = r.resultados.filter((x) => x.ok.length).length;
+    if (r.resultados.length) aviso(`APIs: ${ok} de ${r.resultados.length} tiendas`);
+    if (errores.length) aviso(`${errores.length} con problemas: ${errores.slice(0, 3).map((x) => `${x.tienda} (${x.errores[0]})`).join(' · ')}`, true);
+    despues?.();
+  } catch (e) { aviso(e.message, true); }
+}
+
+// ------------------------------------------------------------------ 🔥 Acción prioritaria
+async function vPrioridad() {
+  const d = await api('GET', `/api/tablero?dia=${estado.dia}`);
+  const items = d.tiendas.map((t) => {
+    const m = t.metrica || {};
+    const cpr = cprDe(m.gasto, m.mensajes);
+    const prev = t.previa ? cprDe(t.previa.gasto, t.previa.mensajes) : null;
+    const est = estadoCpr({ gasto: m.gasto, mensajes: m.mensajes, cpr });
+    return { t, m, cpr, prev, est };
+  });
+  // Orden: primero las que gastan sin mensajes, luego CPR más alto, al final las que no tienen datos.
+  items.sort((a, b) => {
+    const ga = a.m.gasto > 0 && !a.m.mensajes ? 2 : a.cpr != null ? 1 : 0;
+    const gb = b.m.gasto > 0 && !b.m.mensajes ? 2 : b.cpr != null ? 1 : 0;
+    if (ga !== gb) return gb - ga;
+    if (ga === 2) return b.m.gasto - a.m.gasto;
+    return (b.cpr ?? 0) - (a.cpr ?? 0);
+  });
+  const conteo = (c) => items.filter((x) => x.est.clase === c).length;
+  const sugerencia = ({ t, m, cpr, prev, est }) => {
+    const s = [];
+    if (est.nivel === 3) s.push(`Gastó ${dinero(m.gasto)} sin mensajes: revisar anuncios o pausar.`);
+    const u = umbrales();
+    if (cpr != null && cpr > u.alerta) s.push(`CPR ${pct((cpr / u.alerta - 1) * 100)} sobre el límite de alerta (${dinero(u.alerta)}).`);
+    else if (cpr != null && cpr >= u.bueno) s.push(`En riesgo: le faltan ${dinero(cpr - u.bueno)} para volver a verde.`);
+    if (cpr != null && t.cpr_prom7 && cpr > t.cpr_prom7 * 1.15) s.push(`Subió ${pct((cpr / t.cpr_prom7 - 1) * 100)} vs su promedio de 7 días.`);
+    if (cpr != null && prev && cpr > prev * 1.2) s.push(`Subió ${pct((cpr / prev - 1) * 100)} vs el día anterior.`);
+    if (t.notas.length) s.push(`Hoy ya tiene ${t.notas.length} cambio(s): ${t.notas.map((n) => n.descripcion).join('; ')}`);
+    return s.join(' ') || (cpr == null ? 'Sin datos del día.' : 'Sin alertas.');
+  };
+  vista.innerHTML = `
+    <div class="cabecera">
+      <div><h2>Acción prioritaria</h2>
+        <div class="sub">Ordenado por CPR más alto · datos del <b>${fechaLarga(d.fecha_datos)}</b></div>
+        <div style="margin-top:6px">${leyendaSemaforo()}</div></div>
+      ${selectorDia()}
+    </div>
+    <div class="kpis">
+      <div class="kpi"><div class="etq">Alerta (rojo)</div><div class="valor">${conteo('critico')}</div><div class="det"><span class="estado critico">▲ Atender ya</span></div></div>
+      <div class="kpi"><div class="etq">Riesgo (amarillo)</div><div class="valor">${conteo('aviso')}</div><div class="det"><span class="estado aviso">● Vigilar</span></div></div>
+      <div class="kpi"><div class="etq">Muy bueno (verde)</div><div class="valor">${conteo('ok')}</div><div class="det"><span class="estado ok">✔ Bien</span></div></div>
+      <div class="kpi"><div class="etq">Sin datos</div><div class="valor">${conteo('neutro')}</div><div class="det"><span class="estado neutro">● Falta llenar</span></div></div>
+    </div>
+    <div class="tarjeta" style="padding:0">
+      ${items.map((x, i) => `<div class="prioridad ${x.est.clase}">
+        <div class="rango">${i + 1}</div>
+        <div><b>${esc(x.t.nombre)}</b><div><span class="estado ${x.est.clase}">${x.est.texto}</span></div></div>
+        <div><div class="etq">CPR</div><div class="valor"><span class="${claseCpr(x.cpr)}" style="padding:0 6px;border-radius:6px">${dinero(x.cpr)}</span></div></div>
+        <div><div class="etq">Día anterior</div><div>${dinero(x.prev)}</div></div>
+        <div><div class="etq">Prom. 7 días</div><div>${dinero(x.t.cpr_prom7)}</div></div>
+        <div><div class="etq">Gasto · Mensajes</div><div>${dinero(x.m.gasto)} · ${entero(x.m.mensajes)}</div></div>
+        <div class="fila"><span class="pequeño" style="flex:1;white-space:normal">${esc(sugerencia(x))}</span>
+          <button class="mini" data-nota="${x.t.id}">+ Nota</button></div>
+      </div>`).join('') || '<div class="vacio">Sin tiendas</div>'}
+    </div>`;
+  enlazarDia(vPrioridad);
+  vista.querySelectorAll('[data-nota]').forEach((b) => b.addEventListener('click', async () => {
+    if (await nuevaNota(d.tiendas.find((t) => t.id === Number(b.dataset.nota)), d.dia)) vPrioridad();
+  }));
+}
+
+// ------------------------------------------------------------------ 📈 CPR histórico / 💬 Mensajes histórico
+async function vHistorico(tipo) {
+  const esCpr = tipo === 'cpr';
+  const hasta = sumarDias(estado.dia, -1);
+  const desde = sumarDias(hasta, -(estado.rangoHist - 1));
+  const [tiendas, { filas }, notas] = await Promise.all([
+    listaTiendas(),
+    api('GET', `/api/metricas?desde=${desde}&hasta=${hasta}`),
+    api('GET', `/api/notas?desde=${desde}&hasta=${hasta}`),
+  ]);
+  const fechas = rangoFechas(desde, hasta);
+  const idx = new Map(filas.map((f) => [`${f.tienda_id}|${f.fecha}`, f]));
+  const notasIdx = new Map();
+  for (const n of notas) {
+    const k = `${n.tienda_id}|${n.fecha}`;
+    notasIdx.set(k, [...(notasIdx.get(k) || []), n.descripcion]);
+  }
+  const fmt = esCpr ? dinero : entero;
+  let datos = tiendas.map((t) => {
+    const serie = fechas.map((f) => {
+      const m = idx.get(`${t.id}|${f}`);
+      return { fecha: fechaCorta(f), f, m, valor: m ? (esCpr ? cprDe(m.gasto, m.mensajes) : m.mensajes) : null, nota: notasIdx.get(`${t.id}|${f}`)?.join(' · ') };
+    });
+    const g = serie.reduce((s, p) => s + (p.m?.gasto || 0), 0);
+    const ms = serie.reduce((s, p) => s + (p.m?.mensajes || 0), 0);
+    const ultimo = [...serie].reverse().find((p) => p.valor != null)?.valor ?? null;
+    return { t, serie, resumen: esCpr ? cprDe(g, ms) : ms, ultimo, tend: tendencia(serie.map((p) => p.valor)) };
+  });
+  if (estado.ordenHist === 'tendencia') datos.sort((a, b) => (esCpr ? (b.tend ?? -1e9) - (a.tend ?? -1e9) : (a.tend ?? 1e9) - (b.tend ?? 1e9)));
+  if (estado.ordenHist === 'valor') datos.sort((a, b) => (b.resumen ?? -1) - (a.resumen ?? -1));
+
+  vista.innerHTML = `
+    <div class="cabecera">
+      <div><h2>${esCpr ? 'CPR histórico' : 'Histórico de mensajes'}</h2>
+        <div class="sub">${fechaLarga(desde)} → ${fechaLarga(hasta)} · <span style="color:var(--serie-2)">■</span> = día con cambio registrado</div>
+        ${esCpr ? `<div style="margin-top:6px">${leyendaSemaforo()}</div>` : ''}</div>
+      <div class="fila">
+        <div class="segmentado">${[7, 14, 30, 60].map((n) => `<button data-rango="${n}" class="${estado.rangoHist === n ? 'activo' : ''}">${n}d</button>`).join('')}</div>
+        <select id="orden">
+          <option value="orden" ${estado.ordenHist === 'orden' ? 'selected' : ''}>Orden de tiendas</option>
+          <option value="tendencia" ${estado.ordenHist === 'tendencia' ? 'selected' : ''}>${esCpr ? 'Peor tendencia primero' : 'Más caída primero'}</option>
+          <option value="valor" ${estado.ordenHist === 'valor' ? 'selected' : ''}>${esCpr ? 'CPR más alto' : 'Más mensajes'}</option>
+        </select>
+        ${selectorDia()}
+      </div>
+    </div>
+    <div class="tarjeta"><div class="tabla-wrap" id="tabla-hist">
+      <table>
+        <thead><tr><th class="sticky">Tienda</th>
+          ${fechas.map((f) => `<th class="num">${DIAS[diaSemana(f)]}<br>${fechaCorta(f)}</th>`).join('')}
+          <th class="num">${esCpr ? 'CPR periodo' : 'Total'}</th><th>Tendencia</th><th>Dirección</th></tr></thead>
+        <tbody>${datos.map((x) => `<tr>
+          <td class="sticky"><b>${esc(x.t.nombre)}</b></td>
+          ${x.serie.map((p) => {
+            const sinMsg = esCpr && p.m && p.m.gasto > 0 && !p.m.mensajes;
+            return `<td class="num ${sinMsg ? 'c-alerta' : esCpr ? claseCpr(p.valor) : ''}" title="${p.nota ? `Cambio: ${esc(p.nota)}` : ''}">
+              ${sinMsg ? '<span class="delta-mal">✖</span>' : fmt(p.valor)}${p.nota ? ' <span style="color:var(--serie-2)">■</span>' : ''}</td>`;
+          }).join('')}
+          <td class="num ${esCpr ? claseCpr(x.resumen) : ''}"><b>${fmt(x.resumen)}</b></td>
+          <td>${sparkline(x.serie, { formato: fmt })}</td>
+          <td>${etiquetaTendencia(x.tend, esCpr)}</td>
+        </tr>`).join('')}</tbody>
+      </table>
+    </div></div>
+    <p class="muted pequeño">Dirección = cambio estimado (regresión lineal) a lo largo del periodo. ${esCpr ? 'En CPR, subir es malo.' : 'En mensajes, subir es bueno.'}</p>`;
+  enlazarDia(() => vHistorico(tipo));
+  vista.querySelectorAll('[data-rango]').forEach((b) => b.addEventListener('click', () => { estado.rangoHist = Number(b.dataset.rango); vHistorico(tipo); }));
+  vista.querySelector('#orden').addEventListener('change', (e) => { estado.ordenHist = e.target.value; vHistorico(tipo); });
+  const wrap = vista.querySelector('#tabla-hist');
+  wrap.scrollLeft = wrap.scrollWidth;
+}
+
+// ------------------------------------------------------------------ 🛠️ Historial de cambios
+async function vCambios() {
+  const f = estado.filtroCambios ||= { desde: sumarDias(hoy(), -30), hasta: hoy(), tienda_id: '', tipo: '', q: '' };
+  const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
+  const [tiendas, notas, met] = await Promise.all([
+    listaTiendas(false),
+    api('GET', `/api/notas?${qs}`),
+    api('GET', `/api/metricas?desde=${sumarDias(f.desde, -3)}&hasta=${sumarDias(f.hasta, 3)}`),
+  ]);
+  const porTienda = new Map();
+  for (const m of met.filas) porTienda.set(`${m.tienda_id}|${m.fecha}`, m);
+  const cprVentana = (tid, ini, dias) => {
+    let g = 0, ms = 0;
+    for (let i = 0; i < dias; i++) { const m = porTienda.get(`${tid}|${sumarDias(ini, i)}`); if (m) { g += m.gasto; ms += m.mensajes; } }
+    return cprDe(g, ms);
+  };
+  vista.innerHTML = `
+    <div class="cabecera">
+      <div><h2>Historial de cambios</h2><div class="sub">Cada nota queda atada a su tienda y a su día</div></div>
+      <button class="primario" id="nueva">+ Nueva nota</button>
+    </div>
+    <div class="tarjeta fila">
+      <label class="campo">Desde<input type="date" name="desde" value="${f.desde}"></label>
+      <label class="campo">Hasta<input type="date" name="hasta" value="${f.hasta}"></label>
+      <label class="campo">Tienda<select name="tienda_id">${opcionesTiendas(tiendas, f.tienda_id)}</select></label>
+      <label class="campo">Tipo<select name="tipo"><option value="">Todos</option>${opcionesTipo(f.tipo)}</select></label>
+      <label class="campo" style="flex:1">Buscar<input name="q" value="${esc(f.q)}" placeholder="texto…"></label>
+    </div>
+    <div class="tarjeta tabla-wrap">
+      ${notas.length ? `<table><thead><tr><th>Fecha</th><th>Tienda</th><th>Tipo</th><th>Descripción</th>
+        <th class="num" title="CPR de los 3 días antes vs los 3 días desde el cambio">Efecto en CPR (3d antes → 3d después)</th><th>Registrada</th><th></th></tr></thead>
+        <tbody>${notas.map((n) => {
+          const antes = cprVentana(n.tienda_id, sumarDias(n.fecha, -3), 3);
+          const despues = cprVentana(n.tienda_id, n.fecha, 3);
+          const d = antes && despues ? (despues / antes - 1) * 100 : null;
+          return `<tr><td>${fechaLarga(n.fecha)}</td><td><b>${esc(n.nombre)}</b></td>
+            <td><span class="tipo">${esc(TIPOS_NOTA[n.tipo] || n.tipo)}</span></td>
+            <td style="white-space:normal;min-width:260px">${esc(n.descripcion)}</td>
+            <td class="num">${dinero(antes)} → ${dinero(despues)} ${d == null ? '' : `<span class="${d > 0 ? 'delta-mal' : 'delta-bien'}">${d > 0 ? '▲' : '▼'} ${pct(d)}</span>`}</td>
+            <td class="muted pequeño">${esc(n.creado_en)}</td>
+            <td><button class="mini peligro" data-borrar="${n.id}">Eliminar</button></td></tr>`;
+        }).join('')}</tbody></table>` : '<div class="vacio">No hay cambios registrados con estos filtros</div>'}
+    </div>`;
+  vista.querySelectorAll('.tarjeta.fila [name]').forEach((el) => el.addEventListener('change', () => { f[el.name] = el.value; vCambios(); }));
+  vista.querySelectorAll('[data-borrar]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('¿Eliminar esta nota?')) return;
+    await api('DELETE', `/api/notas/${b.dataset.borrar}`); aviso('Nota eliminada'); vCambios();
+  }));
+  vista.querySelector('#nueva').addEventListener('click', async () => {
+    const activas = tiendas.filter((t) => t.activa);
+    const v = await modal(`<h3>Nueva nota de cambio</h3><div class="formulario" style="grid-template-columns:1fr">
+      <label class="campo">Tienda<select name="tienda_id" required>${opcionesTiendas(activas, f.tienda_id, '')}</select></label>
+      <label class="campo">Fecha<input type="date" name="fecha" value="${hoy()}" required></label>
+      <label class="campo">Tipo<select name="tipo">${opcionesTipo()}</select></label>
+      <label class="campo">Descripción<textarea name="descripcion" required></textarea></label></div>`);
+    if (!v) return;
+    try { await api('POST', '/api/notas', v); aviso('Nota guardada'); vCambios(); } catch (e) { aviso(e.message, true); }
+  });
+}
+
+// ------------------------------------------------------------------ 📊 Estadísticas
+function rangoStats() {
+  const ayer = sumarDias(hoy(), -1);
+  const r = estado.rangoStats;
+  if (r === 'mes') return { desde: `${ayer.slice(0, 7)}-01`, hasta: ayer };
+  if (r === 'mesant') {
+    const fin = sumarDias(`${ayer.slice(0, 7)}-01`, -1);
+    return { desde: `${fin.slice(0, 7)}-01`, hasta: fin };
+  }
+  return { desde: sumarDias(ayer, -(Number(r) - 1)), hasta: ayer };
+}
+
+async function vEstadisticas() {
+  const { desde, hasta } = rangoStats();
+  const nDias = rangoFechas(desde, hasta).length;
+  const desdePrev = sumarDias(desde, -nDias);
+  const filtroT = estado.tiendaStats ? `&tienda_id=${estado.tiendaStats}` : '';
+  const [tiendas, todo] = await Promise.all([
+    listaTiendas(false),
+    api('GET', `/api/metricas?desde=${desdePrev}&hasta=${hasta}${filtroT}`),
+  ]);
+  const filas = todo.filas.filter((f) => f.fecha >= desde);
+  const previas = todo.filas.filter((f) => f.fecha < desde);
+  const sumar = (arr) => arr.reduce((a, f) => {
+    a.g += f.gasto; a.m += f.mensajes; a.v += f.ventas || 0; a.mv += f.monto_ventas || 0; return a;
+  }, { g: 0, m: 0, v: 0, mv: 0 });
+  const T = sumar(filas);
+  const P = sumar(previas);
+  const deltaK = (a, b, subirMalo) => {
+    if (!b || a == null) return '<span class="muted">sin periodo previo</span>';
+    const d = (a / b - 1) * 100;
+    const malo = d > 0 === subirMalo;
+    return `<span class="${Math.abs(d) < 0.5 ? 'muted' : malo ? 'delta-mal' : 'delta-bien'}">${d > 0 ? '▲' : '▼'} ${pct(d)} vs periodo anterior</span>`;
+  };
+
+  // Por día
+  const fechas = rangoFechas(desde, hasta);
+  const porDia = new Map(fechas.map((f) => [f, { g: 0, m: 0 }]));
+  for (const f of filas) { const x = porDia.get(f.fecha); if (x) { x.g += f.gasto; x.m += f.mensajes; } }
+
+  // Por tienda
+  const porTienda = new Map();
+  for (const f of filas) {
+    const x = porTienda.get(f.tienda_id) || { nombre: f.nombre, orden: f.orden, g: 0, m: 0, v: 0, mv: 0, dias: 0, cprs: [] };
+    x.g += f.gasto; x.m += f.mensajes; x.v += f.ventas || 0; x.mv += f.monto_ventas || 0;
+    if (f.gasto > 0) x.dias++;
+    if (f.cpr != null) x.cprs.push(f.cpr);
+    porTienda.set(f.tienda_id, x);
+  }
+  const listaT = [...porTienda.values()].sort((a, b) => a.orden - b.orden);
+  const desv = (arr) => { if (arr.length < 2) return null; const m = arr.reduce((s, v) => s + v, 0) / arr.length; return Math.sqrt(arr.reduce((s, v) => s + (v - m) ** 2, 0) / (arr.length - 1)); };
+  const conMsgs = listaT.filter((x) => x.m >= 10);
+  const mejor = conMsgs.sort((a, b) => cprDe(a.g, a.m) - cprDe(b.g, b.m))[0];
+
+  // Por día de la semana
+  const semana = DIAS.map(() => ({ g: 0, m: 0, n: new Set() }));
+  for (const f of filas) { const s = semana[diaSemana(f.fecha)]; s.g += f.gasto; s.m += f.mensajes; s.n.add(f.fecha); }
+
+  const diasConCpr = filas.filter((f) => f.cpr != null && f.mensajes >= 3);
+  const peores = [...diasConCpr].sort((a, b) => b.cpr - a.cpr).slice(0, 10);
+  const mejores = [...diasConCpr].sort((a, b) => a.cpr - b.cpr).slice(0, 10);
+
+  const presets = [['7', '7 días'], ['14', '14 días'], ['30', '30 días'], ['90', '90 días'], ['mes', 'Mes actual'], ['mesant', 'Mes anterior']];
+  vista.innerHTML = `
+    <div class="cabecera">
+      <div><h2>Estadísticas</h2><div class="sub">${fechaLarga(desde)} → ${fechaLarga(hasta)} (${nDias} días)</div></div>
+      <div class="fila">
+        <div class="segmentado">${presets.map(([k, v]) => `<button data-r="${k}" class="${estado.rangoStats === k ? 'activo' : ''}">${v}</button>`).join('')}</div>
+        <select id="tienda-stats">${opcionesTiendas(tiendas, estado.tiendaStats)}</select>
+      </div>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><div class="etq">Gasto total</div><div class="valor">${dinero(T.g)}</div><div class="det">${deltaK(T.g, P.g, true)}</div></div>
+      <div class="kpi"><div class="etq">Mensajes</div><div class="valor">${entero(T.m)}</div><div class="det">${deltaK(T.m, P.m, false)}</div></div>
+      <div class="kpi"><div class="etq">CPR global</div><div class="valor">${dinero(cprDe(T.g, T.m))}</div><div class="det">${deltaK(cprDe(T.g, T.m), cprDe(P.g, P.m), true)}</div></div>
+      <div class="kpi"><div class="etq">Gasto diario prom.</div><div class="valor">${dinero(T.g / nDias)}</div><div class="det muted">${entero(T.m / nDias)} mensajes/día</div></div>
+      <div class="kpi"><div class="etq">Ventas</div><div class="valor">${entero(T.v)}</div><div class="det">${T.v ? `Conversión ${(T.v / Math.max(1, T.m) * 100).toFixed(1)}% de mensajes` : '<span class="muted">sin datos de ventas</span>'}</div></div>
+      <div class="kpi"><div class="etq">Costo por venta</div><div class="valor">${T.v ? dinero(T.g / T.v) : '—'}</div><div class="det">${T.mv ? `ROAS ${(T.mv / Math.max(1, T.g)).toFixed(2)}x` : '<span class="muted">—</span>'}</div></div>
+      <div class="kpi"><div class="etq">Mejor CPR (≥10 msj)</div><div class="valor" style="font-size:18px">${mejor ? esc(mejor.nombre) : '—'}</div><div class="det">${mejor ? dinero(cprDe(mejor.g, mejor.m)) : ''}</div></div>
+    </div>
+    <div class="rejilla">
+      <div class="tarjeta"><h3>Gasto diario</h3><div id="g-gasto"></div></div>
+      <div class="tarjeta"><h3>CPR diario (todas las tiendas filtradas)</h3><div id="g-cpr"></div></div>
+      <div class="tarjeta"><h3>Mensajes diarios</h3><div id="g-msg"></div></div>
+      <div class="tarjeta"><h3>Por día de la semana</h3><div class="tabla-wrap"><table>
+        <thead><tr><th>Día</th><th class="num">Gasto prom.</th><th class="num">Mensajes prom.</th><th class="num">CPR</th></tr></thead>
+        <tbody>${[1, 2, 3, 4, 5, 6, 0].map((i) => { const s = semana[i]; const n = s.n.size || 1; return `<tr><td>${DIAS[i]}</td>
+          <td class="num">${dinero(s.g / n)}</td><td class="num">${entero(s.m / n)}</td><td class="num">${dinero(cprDe(s.g, s.m))}</td></tr>`; }).join('')}</tbody>
+      </table></div></div>
+    </div>
+    <div class="tarjeta tabla-wrap"><h3>Por tienda</h3>
+      ${listaT.length ? `<table><thead><tr><th>Tienda</th><th class="num">Gasto</th><th class="num">% del gasto</th><th class="num">Mensajes</th>
+        <th class="num">CPR</th><th class="num">CPR mín.</th><th class="num">CPR máx.</th><th class="num">Variación (σ)</th><th class="num" title="Días con CPR en verde / amarillo / rojo">Días 🟢 / 🟡 / 🔴</th>
+        <th class="num">Ventas</th><th class="num">Costo/venta</th><th class="num">Conversión</th><th class="num">ROAS</th></tr></thead>
+        <tbody>${listaT.map((x) => `<tr><td><b>${esc(x.nombre)}</b></td>
+          <td class="num">${dinero(x.g)}</td><td class="num">${T.g ? (x.g / T.g * 100).toFixed(1) + '%' : '—'}</td>
+          <td class="num">${entero(x.m)}</td><td class="num ${claseCpr(cprDe(x.g, x.m))}"><b>${dinero(cprDe(x.g, x.m))}</b></td>
+          <td class="num">${dinero(x.cprs.length ? Math.min(...x.cprs) : null)}</td><td class="num">${dinero(x.cprs.length ? Math.max(...x.cprs) : null)}</td>
+          <td class="num">${dinero(desv(x.cprs))}</td><td class="num">${['c-ok', 'c-riesgo', 'c-alerta'].map((k) => x.cprs.filter((v) => claseCpr(v) === k).length).join(' / ')}</td>
+          <td class="num">${x.v ? entero(x.v) : '—'}</td><td class="num">${x.v ? dinero(x.g / x.v) : '—'}</td>
+          <td class="num">${x.v && x.m ? (x.v / x.m * 100).toFixed(1) + '%' : '—'}</td><td class="num">${x.mv && x.g ? (x.mv / x.g).toFixed(2) + 'x' : '—'}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="vacio">Sin datos en este rango</div>'}
+    </div>
+    <div class="rejilla">
+      <div class="tarjeta tabla-wrap"><h3>Días con CPR más alto</h3>${tablaDias(peores)}</div>
+      <div class="tarjeta tabla-wrap"><h3>Días con CPR más bajo</h3>${tablaDias(mejores)}</div>
+    </div>`;
+  vista.querySelectorAll('[data-r]').forEach((b) => b.addEventListener('click', () => { estado.rangoStats = b.dataset.r; vEstadisticas(); }));
+  vista.querySelector('#tienda-stats').addEventListener('change', (e) => { estado.tiendaStats = e.target.value; vEstadisticas(); });
+
+  const serieDia = (fn) => fechas.map((f) => ({ etiqueta: fechaCorta(f), valor: fn(porDia.get(f)), detalle: DIAS[diaSemana(f)] }));
+  grafico(vista.querySelector('#g-gasto'), serieDia((x) => x.g || null), { formato: (v, eje) => dinero(v, eje) });
+  grafico(vista.querySelector('#g-cpr'), serieDia((x) => cprDe(x.g, x.m)), { tipo: 'linea', formato: (v, eje) => dinero(v, eje) });
+  grafico(vista.querySelector('#g-msg'), serieDia((x) => x.m || null), { formato: (v) => entero(v) });
+}
+const tablaDias = (lista) => (lista.length ? `<table><thead><tr><th>Fecha</th><th>Tienda</th><th class="num">Gasto</th><th class="num">Mensajes</th><th class="num">CPR</th></tr></thead>
+  <tbody>${lista.map((f) => `<tr><td>${fechaLarga(f.fecha)}</td><td>${esc(f.nombre)}</td><td class="num">${dinero(f.gasto)}</td><td class="num">${entero(f.mensajes)}</td><td class="num"><b>${dinero(f.cpr)}</b></td></tr>`).join('')}</tbody></table>`
+  : '<div class="vacio">Sin datos</div>');
+
+// ------------------------------------------------------------------ 💰 Presupuesto
+async function vPresupuesto() {
+  estado.mes ||= hoy().slice(0, 7);
+  const { mes, filas } = await api('GET', `/api/presupuesto?mes=${estado.mes}`);
+  const ultimoDato = sumarDias(hoy(), -1);
+  const totalDias = diasDelMes(mes);
+  const transcurridos = mes < ultimoDato.slice(0, 7) ? totalDias : mes > ultimoDato.slice(0, 7) ? 0 : Number(ultimoDato.slice(8, 10));
+  const restantes = totalDias - transcurridos;
+  const tot = { p: 0, g: 0 };
+  const cuerpo = filas.map((f) => {
+    tot.p += f.monto || 0; tot.g += f.gastado;
+    const uso = f.monto ? f.gastado / f.monto : null;
+    const ritmo = transcurridos ? f.gastado / transcurridos : 0;
+    const proyeccion = ritmo * totalDias;
+    const restante = f.monto != null ? f.monto - f.gastado : null;
+    const sugerido = restante != null && restantes > 0 ? Math.max(0, restante) / restantes : null;
+    const ideal = transcurridos / totalDias;
+    let est = '<span class="estado neutro">● Sin presupuesto</span>';
+    if (f.monto) {
+      if (uso > 1) est = '<span class="estado critico">✖ Excedido</span>';
+      else if (proyeccion > f.monto * 1.05) est = '<span class="estado aviso">▲ Va por encima</span>';
+      else if (proyeccion < f.monto * 0.85 && transcurridos > 3) est = '<span class="estado aviso">▼ Va por debajo</span>';
+      else est = '<span class="estado ok">✔ En ritmo</span>';
+    }
+    return `<tr><td><b>${esc(f.nombre)}</b></td>
+      <td class="num"><input class="celda" data-tienda="${f.tienda_id}" value="${f.monto ?? ''}" placeholder="definir"></td>
+      <td class="num">${dinero(f.gastado)}</td>
+      <td><div class="medidor ${uso > 1 ? 'critico' : uso > ideal * 1.05 ? 'aviso' : ''}" title="Usado ${uso == null ? '—' : (uso * 100).toFixed(0) + '%'} · ideal a la fecha ${(ideal * 100).toFixed(0)}%"><div style="width:${Math.min(100, (uso || 0) * 100)}%"></div></div>
+        <span class="pequeño muted">${uso == null ? '' : (uso * 100).toFixed(0) + '% usado'}</span></td>
+      <td class="num">${dinero(restante)}</td><td class="num">${dinero(ritmo)}</td><td class="num">${dinero(sugerido)}</td>
+      <td class="num">${dinero(proyeccion)}</td><td>${est}</td></tr>`;
+  }).join('');
+  vista.innerHTML = `
+    <div class="cabecera">
+      <div><h2>Presupuesto</h2><div class="sub">${transcurridos} de ${totalDias} días con datos · ${restantes} días restantes</div></div>
+      <input type="month" id="mes" value="${mes}">
+    </div>
+    <div class="kpis">
+      <div class="kpi"><div class="etq">Presupuesto del mes</div><div class="valor">${dinero(tot.p)}</div></div>
+      <div class="kpi"><div class="etq">Gastado</div><div class="valor">${dinero(tot.g)}</div><div class="det muted">${tot.p ? (tot.g / tot.p * 100).toFixed(0) + '% del presupuesto' : ''}</div></div>
+      <div class="kpi"><div class="etq">Disponible</div><div class="valor">${dinero(tot.p - tot.g)}</div><div class="det muted">${restantes ? dinero(Math.max(0, tot.p - tot.g) / restantes) + ' por día' : ''}</div></div>
+      <div class="kpi"><div class="etq">Proyección de cierre</div><div class="valor">${dinero(transcurridos ? tot.g / transcurridos * totalDias : 0)}</div></div>
+    </div>
+    <div class="tarjeta tabla-wrap"><table>
+      <thead><tr><th>Tienda</th><th class="num">Presupuesto mes</th><th class="num">Gastado</th><th>Uso</th><th class="num">Restante</th>
+        <th class="num">Ritmo diario</th><th class="num">Diario sugerido</th><th class="num">Proyección</th><th>Estado</th></tr></thead>
+      <tbody>${cuerpo}</tbody></table></div>`;
+  vista.querySelector('#mes').addEventListener('change', (e) => { estado.mes = e.target.value; vPresupuesto(); });
+  vista.querySelectorAll('input[data-tienda]').forEach((inp) => inp.addEventListener('change', async () => {
+    try { await api('PUT', '/api/presupuesto', { tienda_id: inp.dataset.tienda, mes, monto: inp.value }); aviso('Presupuesto guardado'); vPresupuesto(); } catch (e) { aviso(e.message, true); }
+  }));
+}
+
+// ------------------------------------------------------------------ ⭐ Importantes (solo caché del navegador)
+const CLAVE_IMP = 'bitacora.importantes';
+const leerImp = () => { try { return JSON.parse(localStorage.getItem(CLAVE_IMP)) || []; } catch { return []; } };
+const guardarImp = (l) => localStorage.setItem(CLAVE_IMP, JSON.stringify(l));
+
+function vImportantes() {
+  const lista = leerImp();
+  const pendientes = lista.filter((x) => !x.hecho);
+  vista.innerHTML = `
+    <div class="cabecera">
+      <div><h2>Importantes</h2><div class="sub">Se guardan solo en la caché de este navegador (no en la base de datos). Si borras los datos del navegador, se pierden.</div></div>
+      ${lista.some((x) => x.hecho) ? '<button id="limpiar">Borrar completados</button>' : ''}
+    </div>
+    <div class="tarjeta">
+      <form id="form-imp" class="fila">
+        <input name="texto" placeholder="Ej: Revisar creativos de Tienda X antes de las 3pm" style="flex:1" required>
+        <select name="nivel"><option value="alta">🔴 Alta</option><option value="media" selected>🟡 Media</option><option value="baja">⚪ Baja</option></select>
+        <button class="primario">Agregar</button>
+      </form>
+    </div>
+    <div class="tarjeta">
+      <h3>${pendientes.length} pendiente(s)</h3>
+      ${lista.length ? lista.map((x) => `<div class="importante ${x.hecho ? 'hecho' : ''}">
+        <input type="checkbox" data-hecho="${x.id}" ${x.hecho ? 'checked' : ''}>
+        <span>${{ alta: '🔴', media: '🟡', baja: '⚪' }[x.nivel] || ''}</span>
+        <div class="texto">${esc(x.texto)}<div class="muted pequeño">${esc(x.creado)}</div></div>
+        <button class="mini peligro" data-borrar="${x.id}">✕</button></div>`).join('') : '<div class="vacio">Nada importante por ahora</div>'}
+    </div>`;
+  vista.querySelector('#form-imp').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(e.target));
+    const l = leerImp();
+    l.push({ id: Date.now(), texto: v.texto.trim(), nivel: v.nivel, hecho: false, creado: new Date().toLocaleString('es-CO') });
+    const peso = { alta: 0, media: 1, baja: 2 };
+    l.sort((a, b) => a.hecho - b.hecho || peso[a.nivel] - peso[b.nivel] || a.id - b.id);
+    guardarImp(l); vImportantes();
+  });
+  vista.querySelectorAll('[data-hecho]').forEach((c) => c.addEventListener('change', () => {
+    const l = leerImp(); const x = l.find((i) => i.id === Number(c.dataset.hecho)); x.hecho = c.checked;
+    l.sort((a, b) => a.hecho - b.hecho); guardarImp(l); vImportantes();
+  }));
+  vista.querySelectorAll('[data-borrar]').forEach((b) => b.addEventListener('click', () => {
+    guardarImp(leerImp().filter((i) => i.id !== Number(b.dataset.borrar))); vImportantes();
+  }));
+  vista.querySelector('#limpiar')?.addEventListener('click', () => { guardarImp(leerImp().filter((i) => !i.hecho)); vImportantes(); });
+}
+
+// ------------------------------------------------------------------ 🗂️ Registro
+async function vRegistro() {
+  const c = estado.consulta ||= { tienda_id: '', desde: sumarDias(hoy(), -30), hasta: sumarDias(hoy(), -1) };
+  const r = estado.filtroReg ||= { entidad: '', q: '' };
+  const qsC = new URLSearchParams(Object.entries(c).filter(([, v]) => v)).toString();
+  const qsR = new URLSearchParams(Object.entries(r).filter(([, v]) => v)).toString();
+  const [tiendas, met, reg] = await Promise.all([listaTiendas(false), api('GET', `/api/metricas?${qsC}`), api('GET', `/api/registro?${qsR}&limite=300`)]);
+  const filas = [...met.filas].reverse();
+  vista.innerHTML = `
+    <div class="cabecera"><div><h2>Registro</h2><div class="sub">Todos los datos guardados, listos para consultar rápido</div></div></div>
+
+    <div class="tarjeta">
+      <h3>Consulta rápida de datos diarios</h3>
+      <div class="fila" id="f-consulta">
+        <label class="campo">Tienda<select name="tienda_id">${opcionesTiendas(tiendas, c.tienda_id)}</select></label>
+        <label class="campo">Desde<input type="date" name="desde" value="${c.desde}"></label>
+        <label class="campo">Hasta<input type="date" name="hasta" value="${c.hasta}"></label>
+        <span class="espacio"></span><button id="csv">⬇ Exportar CSV</button>
+      </div>
+      <div class="tabla-wrap" style="max-height:420px;margin-top:12px">${filas.length ? `<table>
+        <thead><tr><th>Fecha datos</th><th>Tienda</th><th class="num">Gasto</th><th class="num">Mensajes</th><th class="num">CPR</th>
+          <th class="num">Ventas</th><th class="num">Monto ventas</th><th>Fuente</th><th>Actualizado</th><th></th></tr></thead>
+        <tbody>${filas.map((f) => `<tr><td>${fechaLarga(f.fecha)}</td><td>${esc(f.nombre)}</td><td class="num">${dinero(f.gasto)}</td>
+          <td class="num">${entero(f.mensajes)}</td><td class="num">${dinero(f.cpr)}</td><td class="num">${f.ventas ?? '—'}</td>
+          <td class="num">${dinero(f.monto_ventas)}</td><td class="muted">${esc(f.fuente)}</td><td class="muted pequeño">${esc(f.actualizado_en)}</td>
+          <td><button class="mini peligro" data-borrar-m="${f.id}">✕</button></td></tr>`).join('')}</tbody></table>` : '<div class="vacio">Sin datos en este rango</div>'}</div>
+    </div>
+
+    <div class="tarjeta">
+      <h3>Importar desde Google Sheets / Excel</h3>
+      <p class="muted pequeño">Copia las celdas y pégalas aquí. Columnas: <b>Tienda · Fecha · Gasto · Mensajes</b> · Ventas (opcional) · Monto ventas (opcional).
+        Fechas como 10/12/2026 o 2026-12-10. Si la fila ya existe para esa tienda y fecha, se actualiza.</p>
+      <textarea id="imp-texto" placeholder="Tienda A&#9;10/12/2026&#9;85000&#9;42"></textarea>
+      <div class="fila" style="margin-top:8px"><label><input type="checkbox" id="imp-crear" checked> Crear tiendas que no existan</label>
+        <span class="espacio"></span><button class="primario" id="importar">Importar</button></div>
+    </div>
+
+    <div class="tarjeta">
+      <h3>Movimientos (todo lo que se crea, cambia, sincroniza o borra)</h3>
+      <div class="fila" id="f-reg">
+        <label class="campo">Tipo<select name="entidad"><option value="">Todos</option>
+          ${['metrica', 'nota', 'tienda', 'presupuesto', 'sync', 'config'].map((e) => `<option ${r.entidad === e ? 'selected' : ''}>${e}</option>`).join('')}</select></label>
+        <label class="campo" style="flex:1">Buscar en datos<input name="q" value="${esc(r.q)}"></label>
+      </div>
+      <div class="tabla-wrap" style="max-height:420px;margin-top:12px"><table>
+        <thead><tr><th>Fecha y hora</th><th>Tipo</th><th>Acción</th><th>Tienda</th><th>Fecha datos</th><th>Datos</th></tr></thead>
+        <tbody>${reg.map((x) => `<tr><td class="pequeño">${esc(x.fecha_hora)}</td><td>${esc(x.entidad)}</td><td>${esc(x.accion)}</td>
+          <td>${esc(x.nombre || '')}</td><td>${x.fecha_datos ? fechaCorta(x.fecha_datos) : ''}</td><td><pre class="json">${esc(x.datos || '')}</pre></td></tr>`).join('')}</tbody>
+      </table></div>
+    </div>`;
+  vista.querySelectorAll('#f-consulta [name]').forEach((el) => el.addEventListener('change', () => { c[el.name] = el.value; vRegistro(); }));
+  vista.querySelectorAll('#f-reg [name]').forEach((el) => el.addEventListener('change', () => { r[el.name] = el.value; vRegistro(); }));
+  vista.querySelectorAll('[data-borrar-m]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('¿Eliminar este dato diario?')) return;
+    await api('DELETE', `/api/metricas/${b.dataset.borrarM}`); aviso('Eliminado'); vRegistro();
+  }));
+  vista.querySelector('#csv').addEventListener('click', () => {
+    const lineas = [['fecha', 'tienda', 'gasto', 'mensajes', 'cpr', 'ventas', 'monto_ventas', 'fuente'].join(';'),
+      ...met.filas.map((f) => [f.fecha, `"${f.nombre.replace(/"/g, '""')}"`, f.gasto, f.mensajes, f.cpr ?? '', f.ventas ?? '', f.monto_ventas ?? '', f.fuente].join(';'))];
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['﻿' + lineas.join('\n')], { type: 'text/csv' }));
+    a.download = `bitacora_${c.desde}_${c.hasta}.csv`; a.click();
+  });
+  vista.querySelector('#importar').addEventListener('click', async () => {
+    try {
+      const res = await api('POST', '/api/metricas/importar', { texto: vista.querySelector('#imp-texto').value, crear_tiendas: vista.querySelector('#imp-crear').checked });
+      aviso(`Importadas ${res.importadas} filas${res.tiendas_creadas.length ? ` · ${res.tiendas_creadas.length} tiendas nuevas` : ''}`);
+      if (res.errores.length) aviso(`${res.errores.length} errores: ${res.errores.slice(0, 3).join(' · ')}`, true);
+      vRegistro();
+    } catch (e) { aviso(e.message, true); }
+  });
+}
+
+// ------------------------------------------------------------------ 🏪 Tiendas
+async function vTiendas() {
+  const tiendas = await listaTiendas(false);
+  const inp = (t, campo, ph = '', ancho = 110) => `<input class="celda" style="width:${ancho}px;text-align:left" data-campo="${campo}" value="${esc(t[campo] ?? '')}" placeholder="${ph}">`;
+  vista.innerHTML = `
+    <div class="cabecera"><div><h2>Tiendas</h2><div class="sub">Arrastra ⠿ o usa ▲▼ para definir el orden en que aparecen en la bitácora</div></div></div>
+    <div class="tarjeta">
+      <h3>Agregar tiendas</h3>
+      <div class="fila" style="align-items:flex-start">
+        <textarea id="nuevas" placeholder="Escribe una tienda por línea (o separadas por coma)" style="min-height:60px;flex:1"></textarea>
+        <button class="primario" id="agregar">Agregar</button>
+      </div>
+    </div>
+    <div class="tarjeta tabla-wrap">
+      ${tiendas.length ? `<table><thead><tr><th></th><th class="pos">#</th><th>Nombre</th><th>Código</th><th title="Otros nombres con los que aparece en los archivos de Drive, separados por coma">Alias en Drive</th>
+        <th>Cuenta Meta (act_…)</th><th>Página Pancake</th><th>Ref. app ventas</th><th>Activa</th><th>Orden</th><th></th></tr></thead>
+        <tbody>${tiendas.map((t, i) => `<tr class="tienda-fila" draggable="true" data-id="${t.id}">
+          <td class="asa">⠿</td><td class="pos">${t.activa ? i + 1 : '—'}</td>
+          <td>${inp(t, 'nombre', '', 180)}</td><td>${inp(t, 'codigo', 'T01', 70)}</td><td>${inp(t, 'alias', 'nombre1, nombre2', 170)}</td>
+          <td>${inp(t, 'meta_ad_account_id', 'act_123…', 150)}</td><td>${inp(t, 'pancake_page_id', 'page id', 130)}</td><td>${inp(t, 'ventas_ref', 'id', 90)}</td>
+          <td><input type="checkbox" data-activa ${t.activa ? 'checked' : ''}></td>
+          <td><button class="mini" data-mover="-1">▲</button> <button class="mini" data-mover="1">▼</button></td>
+          <td><button class="mini peligro" data-borrar>Eliminar</button></td></tr>`).join('')}</tbody></table>`
+      : '<div class="vacio">Todavía no hay tiendas</div>'}
+    </div>`;
+
+  vista.querySelector('#agregar').addEventListener('click', async () => {
+    const nombres = vista.querySelector('#nuevas').value;
+    if (!nombres.trim()) return;
+    try { const r = await api('POST', '/api/tiendas', { nombres }); aviso(`${r.creadas.length} tienda(s) agregada(s)`); vTiendas(); } catch (e) { aviso(e.message, true); }
+  });
+  const tbody = vista.querySelector('tbody');
+  if (!tbody) return;
+  const guardarOrden = async () => {
+    const ids = [...tbody.querySelectorAll('tr')].map((tr) => Number(tr.dataset.id));
+    await api('POST', '/api/tiendas/orden', { ids }); aviso('Orden guardado'); vTiendas();
+  };
+  tbody.addEventListener('change', async (e) => {
+    const tr = e.target.closest('tr');
+    const id = tr.dataset.id;
+    try {
+      if (e.target.matches('[data-activa]')) await api('PUT', `/api/tiendas/${id}`, { activa: e.target.checked });
+      else await api('PUT', `/api/tiendas/${id}`, { [e.target.dataset.campo]: e.target.value });
+      aviso('Guardado');
+      if (e.target.matches('[data-activa]')) vTiendas();
+    } catch (err) { aviso(err.message, true); }
+  });
+  tbody.addEventListener('click', async (e) => {
+    const tr = e.target.closest('tr');
+    if (e.target.matches('[data-mover]')) {
+      const hermano = Number(e.target.dataset.mover) < 0 ? tr.previousElementSibling : tr.nextElementSibling;
+      if (!hermano) return;
+      Number(e.target.dataset.mover) < 0 ? hermano.before(tr) : hermano.after(tr);
+      guardarOrden();
+    }
+    if (e.target.matches('[data-borrar]')) {
+      const nombre = tr.querySelector('[data-campo="nombre"]').value;
+      if (!confirm(`¿Eliminar "${nombre}" y TODOS sus datos, notas y presupuestos?\nSi solo quieres ocultarla, desmarca "Activa".`)) return;
+      await api('DELETE', `/api/tiendas/${tr.dataset.id}`); aviso('Tienda eliminada'); vTiendas();
+    }
+  });
+  let arrastrada = null;
+  tbody.addEventListener('dragstart', (e) => {
+    if (e.target.matches?.('input')) return e.preventDefault();
+    arrastrada = e.target.closest('tr'); arrastrada.classList.add('arrastrando');
+  });
+  tbody.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    const tr = e.target.closest('tr');
+    tbody.querySelectorAll('.sobre').forEach((x) => x.classList.remove('sobre'));
+    if (tr && tr !== arrastrada) tr.classList.add('sobre');
+  });
+  tbody.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const tr = e.target.closest('tr');
+    if (tr && arrastrada && tr !== arrastrada) { tr.before(arrastrada); guardarOrden(); }
+  });
+  tbody.addEventListener('dragend', () => {
+    arrastrada?.classList.remove('arrastrando');
+    tbody.querySelectorAll('.sobre').forEach((x) => x.classList.remove('sobre'));
+  });
+}
+
+// ------------------------------------------------------------------ ⚙️ Configuración (semáforo, Drive, otras APIs)
+async function vIntegraciones() {
+  const cfg = await api('GET', '/api/config');
+  estado.cfg = cfg;
+  const { archivos, ultima } = await api('GET', '/api/drive/archivos');
+  const campo = (k, etq, ph = '', tipo = 'text') => `<label class="campo">${etq}<input type="${tipo}" name="${k}" value="${esc(cfg[k] || '')}" placeholder="${esc(ph)}" autocomplete="off"></label>`;
+  vista.innerHTML = `
+    <div class="cabecera"><div><h2>Configuración</h2><div class="sub">Semáforo de CPR y de dónde salen los datos. Las claves se guardan en el servidor y nunca se muestran completas.</div></div></div>
+    <form id="cfg">
+      <div class="tarjeta">
+        <h3>Semáforo de CPR</h3>
+        <div class="formulario">
+          ${campo('cpr_bueno', '🟢 Muy bueno si el CPR es menor a', '700')}
+          ${campo('cpr_alerta', '🔴 Alerta si el CPR es mayor a', '1000')}
+        </div>
+        <p class="muted pequeño">Entre los dos valores queda en 🟡 riesgo. Ahora mismo: ${leyendaSemaforo()}</p>
+      </div>
+
+      <div class="tarjeta">
+        <h3>📁 Google Drive (fuente principal)</h3>
+        <div class="formulario">
+          ${campo('drive_carpeta', 'Enlace o ID de la carpeta', 'https://drive.google.com/drive/folders/…')}
+          <label class="campo">Archivos de la carpeta traen datos de…<select name="drive_desfase">
+            <option value="1" ${String(cfg.drive_desfase ?? '1') === '1' ? 'selected' : ''}>El día anterior a cuando se suben</option>
+            <option value="0" ${String(cfg.drive_desfase) === '0' ? 'selected' : ''}>El mismo día en que se suben</option></select></label>
+          <label class="campo">Leer la carpeta automáticamente<select name="drive_intervalo_min">
+            ${[['0', 'No (solo con el botón)'], ['15', 'Cada 15 minutos'], ['30', 'Cada 30 minutos'], ['60', 'Cada hora'], ['180', 'Cada 3 horas']]
+              .map(([v, t]) => `<option value="${v}" ${String(cfg.drive_intervalo_min ?? '60') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        </div>
+        <label class="campo" style="margin-top:12px">Llave JSON de la cuenta de servicio de Google ${cfg.drive_cuenta ? `<span class="estado ok">✔ Cargada: ${esc(cfg.drive_cuenta)}</span>` : '<span class="estado neutro">● Sin cargar</span>'}
+          <textarea name="drive_credenciales" style="min-height:70px;font-family:monospace;font-size:12px" placeholder='${cfg.drive_cuenta ? 'Deja vacío para conservar la llave actual' : 'Pega aquí el contenido completo del archivo .json  { "type": "service_account", ... }'}'></textarea></label>
+        ${cfg.drive_cuenta ? `<p class="pequeño">👉 Comparte la carpeta de Drive (como <b>Lector</b>) con: <code>${esc(cfg.drive_cuenta)}</code></p>` : ''}
+        <details style="margin-top:10px"><summary>Columnas (opcional: solo si no las detecta sola)</summary>
+          <p class="muted pequeño">Escribe el encabezado exacto como aparece en el archivo. Si se deja vacío se detecta solo
+            (busca "Tienda / Nombre de la cuenta / Campaña", "Fecha / Día / Inicio del informe", "Gasto / Importe gastado", "Mensajes / Resultados / Conversaciones").
+            Si el archivo no trae columna de tienda, se toma del nombre del archivo; si no trae fecha, del nombre del archivo o de su fecha de subida.</p>
+          <div class="formulario">
+            ${campo('drive_col_tienda', 'Columna tienda', 'auto')}${campo('drive_col_fecha', 'Columna fecha', 'auto')}
+            ${campo('drive_col_gasto', 'Columna gasto', 'auto')}${campo('drive_col_mensajes', 'Columna mensajes', 'auto')}
+            ${campo('drive_col_ventas', 'Columna ventas (si existe)', 'auto')}
+          </div>
+        </details>
+        <details style="margin-top:6px"><summary>¿Cómo conseguir la llave? (una sola vez, ~5 min)</summary>
+          <ol class="pequeño" style="line-height:1.7">
+            <li>Entra a <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">console.cloud.google.com</a> y crea un proyecto (ej. "Bitacora").</li>
+            <li>En "APIs y servicios → Biblioteca" busca <b>Google Drive API</b> y pulsa <b>Habilitar</b>.</li>
+            <li>En "IAM y administración → Cuentas de servicio" crea una cuenta (no necesita roles).</li>
+            <li>Entra a la cuenta → pestaña <b>Claves</b> → Agregar clave → <b>JSON</b>. Se descarga un archivo.</li>
+            <li>Abre ese archivo con el Bloc de notas, copia todo y pégalo arriba. Guarda.</li>
+            <li>En Drive, comparte la carpeta con el correo de la cuenta de servicio (termina en <code>iam.gserviceaccount.com</code>) como Lector.</li>
+          </ol>
+          <p class="muted pequeño">La app solo pide permiso de <b>lectura</b>: no puede modificar ni borrar nada de tu Drive.</p>
+        </details>
+      </div>
+
+      <details class="tarjeta"><summary>Otras fuentes opcionales (Meta Ads, Pancake, app de ventas)</summary>
+        <div style="margin-top:12px">
+          <div class="formulario">
+            <label class="campo">Mensajes desde la API (si se usa)<select name="fuente_mensajes">
+              ${[['manual', 'Ninguna (Drive / manual)'], ['meta', 'Meta Ads'], ['pancake', 'Pancake'], ['ventas', 'App de ventas']]
+                .map(([v, t]) => `<option value="${v}" ${(cfg.fuente_mensajes || 'manual') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+            ${campo('meta_token', 'Meta: token de acceso', 'EAAG…', 'password')}
+            ${campo('meta_version', 'Meta: versión API', 'v21.0')}
+            ${campo('pancake_token', 'Pancake: page_access_token', '', 'password')}
+            ${campo('pancake_url', 'Pancake: URL endpoint', 'https://pages.fm/api/public_api/v1/pages/{page_id}/conversations?…')}
+            ${campo('ventas_url', 'App ventas: URL ({ref}, {fecha})', '')}
+            ${campo('ventas_token', 'App ventas: token', '', 'password')}
+          </div>
+        </div>
+      </details>
+      <div class="fila"><button class="primario">Guardar configuración</button></div>
+    </form>
+
+    <div class="tarjeta" style="margin-top:16px">
+      <div class="fila"><h3 style="margin:0">Lectura de Drive</h3><span class="espacio"></span>
+        <span class="muted pequeño">${ultima ? `Última lectura: ${esc(ultima)}` : ''}</span>
+        <button id="probar">🔍 Probar conexión</button>
+        <button id="leer" class="primario">⟳ Leer archivos nuevos</button>
+        <button id="releer" title="Vuelve a leer todos los archivos aunque ya se hayan leído">Releer todo</button></div>
+      <div id="res-drive" style="margin-top:12px"></div>
+      <div class="tabla-wrap" style="max-height:360px;margin-top:12px">${archivos.length ? `<table>
+        <thead><tr><th>Archivo</th><th>Estado</th><th class="num">Tienda/días cargados</th><th>Detalle</th><th>Leído</th></tr></thead>
+        <tbody>${archivos.map((a) => `<tr><td>${esc(a.nombre)}</td>
+          <td><span class="estado ${{ ok: 'ok', error: 'critico' }[a.estado] || 'neutro'}">${{ ok: '✔ OK', error: '✖ Error' }[a.estado] || '● Ignorado'}</span></td>
+          <td class="num">${a.filas}</td><td class="pequeño" style="white-space:normal">${esc(a.detalle || '')}</td><td class="muted pequeño">${esc(a.procesado_en)}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="vacio">Aún no se ha leído ningún archivo</div>'}</div>
+    </div>`;
+
+  vista.querySelector('#cfg').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const datos = Object.fromEntries(new FormData(e.target));
+    if (!datos.drive_credenciales.trim()) delete datos.drive_credenciales; // vacío = conservar
+    else {
+      try { const j = JSON.parse(datos.drive_credenciales); if (!j.client_email || !j.private_key) throw 0; }
+      catch { return aviso('La llave no parece un JSON de cuenta de servicio válido', true); }
+    }
+    try { await api('PUT', '/api/config', datos); estado.cfg = null; await cargarConfig(); aviso('Configuración guardada'); vIntegraciones(); }
+    catch (err) { aviso(err.message, true); }
+  });
+
+  const out = vista.querySelector('#res-drive');
+  vista.querySelector('#probar').addEventListener('click', async () => {
+    out.innerHTML = '<div class="muted">Conectando con Drive…</div>';
+    try {
+      const r = await api('POST', '/api/drive/probar');
+      const m = r.muestra;
+      out.innerHTML = `<p><span class="estado ok">✔ Conectado</span> como <code>${esc(r.cuenta)}</code> · ${r.total} archivo(s) en la carpeta</p>
+        ${m ? `<p class="pequeño">Vista previa del archivo más reciente: <b>${esc(m.archivo)}</b></p>
+          ${m.error ? `<p class="delta-mal">✖ ${esc(m.error)}</p>` : `<p class="pequeño">Columnas detectadas: ${Object.entries(m.columnas).map(([k, v]) => `<b>${k}</b> → "${esc(v)}"`).join(' · ') || 'ninguna'}</p>
+          ${m.sinTienda.length ? `<p class="delta-mal pequeño">No reconozco estas tiendas: ${m.sinTienda.map(esc).join(', ')}. Agrégalas en Tiendas o ponlas como alias.</p>` : ''}
+          <div class="tabla-wrap"><table><thead><tr><th>Tienda</th><th>Fecha</th><th class="num">Gasto</th><th class="num">Mensajes</th><th class="num">CPR</th></tr></thead>
+          <tbody>${m.resultado.map((x) => { const t = (estado.tiendasCache || []).find((y) => y.id === x.tienda_id); const c = cprDe(x.gasto, x.mensajes);
+            return `<tr><td>${esc(t?.nombre || `#${x.tienda_id}`)}</td><td>${fechaLarga(x.fecha)}</td><td class="num">${dinero(x.gasto)}</td><td class="num">${entero(x.mensajes)}</td><td class="num ${claseCpr(c)}"><b>${dinero(c)}</b></td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">Ninguna fila coincidió con tus tiendas</td></tr>'}</tbody></table></div>`}
+          <details><summary class="pequeño">Primeras filas del archivo tal como vienen</summary><pre class="json">${esc(m.primerasFilas.map((f) => f.join(' | ')).join('\n'))}</pre></details>`
+        : '<p class="muted">No hay archivos de hoja de cálculo (Sheets, .xlsx o .csv) en la carpeta.</p>'}`;
+    } catch (err) { out.innerHTML = `<p class="delta-mal">✖ ${esc(err.message)}</p>`; }
+  });
+  const leer = async (forzar) => {
+    out.innerHTML = '<div class="muted">Leyendo archivos…</div>';
+    try {
+      const r = await api('POST', '/api/drive/sync', { forzar });
+      aviso(`${r.procesados.length} archivo(s) cargados`);
+      await vIntegraciones();
+      vista.querySelector('#res-drive').innerHTML = `<p>Revisados ${r.revisados} · cargados ${r.procesados.length} · sin cambios ${r.omitidos}</p>
+        ${r.errores.length ? `<p class="delta-mal pequeño">${r.errores.map(esc).join('<br>')}</p>` : ''}
+        ${r.sinTienda.length ? `<p class="delta-mal pequeño">No reconozco estas tiendas: ${r.sinTienda.map(esc).join(', ')}</p>` : ''}`;
+    } catch (err) { out.innerHTML = `<p class="delta-mal">✖ ${esc(err.message)}</p>`; }
+  };
+  vista.querySelector('#leer').addEventListener('click', () => leer(false));
+  vista.querySelector('#releer').addEventListener('click', () => confirm('¿Volver a leer TODOS los archivos? Se sobrescriben los datos de esos días.') && leer(true));
+  estado.tiendasCache = await listaTiendas(false);
+}
+
+// ------------------------------------------------------------------ enrutador
+const VISTAS = {
+  bitacora: vBitacora, prioridad: vPrioridad, importantes: vImportantes,
+  cpr: () => vHistorico('cpr'), mensajes: () => vHistorico('mensajes'),
+  cambios: vCambios, estadisticas: vEstadisticas, presupuesto: vPresupuesto,
+  registro: vRegistro, tiendas: vTiendas, integraciones: vIntegraciones,
+};
+async function navegar() {
+  const nombre = location.hash.slice(1) || 'bitacora';
+  const fn = VISTAS[nombre] || vBitacora;
+  document.querySelectorAll('#menu a[href^="#"]').forEach((a) => a.classList.toggle('activo', a.getAttribute('href') === `#${nombre}`));
+  try { if (!estado.cfg) await cargarConfig(); await fn(); } catch (e) { vista.innerHTML = `<div class="tarjeta"><b class="delta-mal">Error:</b> ${esc(e.message)}</div>`; }
+}
+window.addEventListener('hashchange', navegar);
+async function cargarConfig() { estado.cfg = await api('GET', '/api/config').catch(() => ({})); }
+document.getElementById('btn-tema').addEventListener('click', (e) => {
+  e.preventDefault();
+  const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = t;
+  localStorage.setItem('bitacora.tema', t);
+  navegar();
+});
+let redimension;
+window.addEventListener('resize', () => { clearTimeout(redimension); redimension = setTimeout(() => location.hash === '#estadisticas' && navegar(), 250); });
+navegar();
