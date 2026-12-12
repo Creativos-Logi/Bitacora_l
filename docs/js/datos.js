@@ -176,7 +176,7 @@ ruta('GET', '/api/tablero', async ({ q }) => {
     const p = prom7.get(t.id);
     const m = actual.get(t.id) || null;
     const desactiva = m?.posicion != null && !/^ACTIV/i.test(m.estado_linea || 'ACTIVA');
-    const oculta = hayArchivo && (m?.posicion == null ? !m : desactiva && !(m.gasto > 0));
+    const oculta = hayArchivo && (m?.posicion == null ? !m : !(m.gasto > 0));
     return { ...t, metrica: m, previa: previo.get(t.id) || null, desactiva, oculta,
       cpr_prom7: p && p.m > 0 ? p.g / p.m : null, notas: notas.filter((n) => n.tienda_id === t.id) };
   });

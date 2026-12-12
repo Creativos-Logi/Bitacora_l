@@ -67,7 +67,7 @@ const leyendaSemaforo = () => {
 function estadoCpr({ gasto, mensajes, cpr }) {
   const u = umbrales();
   if (gasto > 0 && !mensajes) return { clase: 'critico', texto: '✖ Gasta sin mensajes', nivel: 3 };
-  if (cpr == null) return { clase: 'neutro', texto: '● Sin datos', nivel: -1 };
+  if (cpr == null) return { clase: 'neutro', texto: gasto === 0 ? '● Sin gasto' : '● Sin datos', nivel: -1 };
   if (cpr > u.alerta) return { clase: 'critico', texto: '▲ Alerta', nivel: 2 };
   if (cpr >= u.bueno) return { clase: 'aviso', texto: '● Riesgo', nivel: 1 };
   return { clase: 'ok', texto: '✔ Muy bueno', nivel: 0 };
@@ -130,7 +130,7 @@ async function vBitacora() {
     const celda = (campo, val) => `<input class="celda" data-campo="${campo}" inputmode="decimal" value="${val ?? ''}" placeholder="—">`;
     return `<tr data-id="${t.id}" data-nombre="${esc(t.nombre.toLowerCase())}" class="${t.oculta ? 'oculta' : ''}" ${filtro && !t.nombre.toLowerCase().includes(filtro.toLowerCase()) ? 'hidden' : ''}>
       <td class="pos">${i + 1}</td>
-      <td><b>${esc(t.nombre)}</b>${t.desactiva ? ' <span class="estado neutro" title="En el archivo de Drive viene como DESACTIVA">desactiva</span>' : ''}${t.oculta ? ' <span class="estado neutro">oculta</span>' : ''}${t.grupo || t.coordinador ? `<div class="muted pequeño">${esc([t.grupo, t.coordinador, t.trafiker].filter(Boolean).join(' · '))}</div>` : ''}</td>
+      <td><b>${esc(t.nombre)}</b>${t.desactiva ? ' <span class="estado neutro" title="En el archivo de Drive viene como DESACTIVA">desactiva</span>' : ''}${t.oculta ? ` <span class="estado neutro">${t.metrica ? 'sin gasto' : 'no viene hoy'}</span>` : ''}${t.grupo || t.coordinador ? `<div class="muted pequeño">${esc([t.grupo, t.coordinador, t.trafiker].filter(Boolean).join(' · '))}</div>` : ''}</td>
       <td class="num">${m.presupuesto ? `${dinero(m.presupuesto)}<div class="pequeño ${m.gasto > m.presupuesto * 1.05 ? 'delta-mal' : 'muted'}">${Math.round((m.gasto || 0) / m.presupuesto * 100)}% gastado</div>` : '<span class="muted">—</span>'}</td>
       <td class="num">${celda('gasto', m.gasto)}</td>
       <td class="num">${celda('mensajes', m.mensajes)}</td>

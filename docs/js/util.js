@@ -16,7 +16,7 @@ export const dinero = (n, corto = false) => {
 };
 export const entero = (n) => (n == null ? '—' : nf0.format(n));
 export const pct = (n, dec = 0) => (n == null || !Number.isFinite(n) ? '—' : `${n > 0 ? '+' : ''}${n.toFixed(dec)}%`);
-export const cprDe = (gasto, mensajes) => (mensajes > 0 ? gasto / mensajes : null);
+export const cprDe = (gasto, mensajes) => (mensajes > 0 && gasto > 0 ? gasto / mensajes : null);
 
 // ---- Fechas (siempre locales, YYYY-MM-DD)
 export function hoy() {
