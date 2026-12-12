@@ -16,6 +16,9 @@ notas de cambios, histórico, estadísticas y presupuesto. Los datos llegan solo
    Crea las tablas, la seguridad (RLS), el registro automático y la lectura de Drive cada hora.
    Se puede volver a ejecutar sin perder datos.
 
+> Si ya tenías la base creada, ejecuta también las migraciones en `supabase/migraciones/` en orden.
+> La **004** borra las tiendas `Trafficker_…` y las métricas leídas de Drive (se recalculan con **Releer todo**).
+
 ### 2. Usuarios — Supabase
 1. **Authentication → Sign In / Providers** → desactiva **Allow new users to sign up**
    (así nadie puede crearse una cuenta por su cuenta).

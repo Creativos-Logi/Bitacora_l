@@ -811,6 +811,9 @@ async function vIntegraciones() {
           <label class="campo">Leer la carpeta automáticamente<select name="drive_auto">
             <option value="1" ${String(cfg.drive_auto ?? '1') === '1' ? 'selected' : ''}>Sí, cada hora</option>
             <option value="0" ${String(cfg.drive_auto) === '0' ? 'selected' : ''}>No (solo con el botón)</option></select></label>
+          <label class="campo">Orden de las tiendas<select name="drive_orden">
+            <option value="1" ${String(cfg.drive_orden ?? '1') === '1' ? 'selected' : ''}>Igual que el archivo de Drive</option>
+            <option value="0" ${String(cfg.drive_orden) === '0' ? 'selected' : ''}>Manual (el que pongo en Tiendas)</option></select></label>
           ${campo('zona_horaria', 'Zona horaria', 'America/Bogota')}
         </div>
         <p class="pequeño" style="margin-top:12px">🔑 La llave de Google <b>no se guarda en la página</b>: vive como secreto en Supabase
@@ -875,10 +878,10 @@ async function vIntegraciones() {
           ${m.error ? `<p class="delta-mal">✖ ${esc(m.error)}</p>` : `<p class="pequeño">Columnas detectadas: ${Object.entries(m.columnas).map(([k, v]) => `<b>${k}</b> → "${esc(v)}"`).join(' · ') || 'ninguna'}</p>
           ${m.nuevas.length ? `<p class="pequeño">${m.creaTiendas ? '🆕 Se crearán automáticamente' : '⚠️ No reconozco (agrégalas o ponlas como alias)'}: <b>${m.nuevas.length}</b> tienda(s) nuevas.</p>` : ''}
           <p class="pequeño muted">${m.total} fila(s) en el archivo. Se muestran las primeras ${m.resultado.length}.</p>
-          <div class="tabla-wrap" style="max-height:420px"><table><thead><tr><th>Tienda</th><th>Número</th><th>Grupo</th><th>Coordinador</th><th>Fecha</th>
+          <div class="tabla-wrap" style="max-height:420px"><table><thead><tr><th>Tienda</th><th>Unida por</th><th>Número</th><th>Grupo</th><th>Coordinador</th><th>Fecha</th>
             <th class="num">Presupuesto</th><th class="num">Gasto</th><th class="num">Mensajes</th><th class="num">CPR</th></tr></thead>
           <tbody>${m.resultado.map((x) => { const c = cprDe(x.gasto, x.mensajes);
-            return `<tr><td>${esc(x.tienda)} ${x.nueva ? '<span class="estado neutro">🆕 nueva</span>' : ''}</td><td class="muted">${esc(x.numero || '')}</td>
+            return `<tr><td>${esc(x.tienda)} ${x.nueva ? '<span class="estado neutro">🆕 nueva</span>' : ''}</td><td class="muted pequeño">${esc(x.motivo || '')}</td><td class="muted">${esc(x.numero || '')}</td>
               <td>${esc(x.grupo || '')}</td><td>${esc(x.coordinador || '')}</td><td>${fechaLarga(x.fecha)}</td>
               <td class="num">${dinero(x.presupuesto)}</td><td class="num">${dinero(x.gasto)}</td><td class="num">${entero(x.mensajes)}</td>
               <td class="num ${claseCpr(c)}"><b>${dinero(c)}</b></td></tr>`; }).join('')}</tbody></table></div>`}
@@ -895,6 +898,7 @@ async function vIntegraciones() {
       vista.querySelector('#res-drive').innerHTML = `<p>Revisados ${r.revisados} · cargados ${r.procesados.length} · sin cambios ${r.omitidos}</p>
         ${r.errores.length ? `<p class="delta-mal pequeño">${r.errores.map(esc).join('<br>')}</p>` : ''}
         ${r.tiendasCreadas?.length ? `<p class="pequeño">🆕 Tiendas creadas: ${r.tiendasCreadas.map(esc).join(', ')}</p>` : ''}
+        ${r.reordenadas ? `<p class="pequeño">↕ Se reordenaron ${r.reordenadas} tienda(s) como en Drive.</p>` : ''}
         ${r.pendientes ? `<p class="pequeño">Faltan ${r.pendientes} archivo(s): pulsa <b>Leer archivos nuevos</b> otra vez (o espera la lectura automática).</p>` : ''}
         ${r.sinTienda.length ? `<p class="delta-mal pequeño">No reconozco estas tiendas: ${r.sinTienda.map(esc).join(', ')}</p>` : ''}`;
     } catch (err) { out.innerHTML = `<p class="delta-mal">✖ ${esc(err.message)}</p>`; }

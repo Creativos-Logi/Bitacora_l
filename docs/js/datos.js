@@ -308,7 +308,20 @@ ruta('POST', '/api/sync', async ({ body }) => {
   return { fecha, drive, resultados: [] };
 });
 ruta('POST', '/api/drive/probar', () => funcionDrive({ accion: 'probar' }));
-ruta('POST', '/api/drive/sync', ({ body }) => funcionDrive({ accion: 'sync', forzar: Boolean(body.forzar) }));
+// Repite la lectura hasta procesar todos los archivos (la función lee por tandas).
+ruta('POST', '/api/drive/sync', async ({ body }) => {
+  const total = { revisados: 0, procesados: [], omitidos: 0, pendientes: 0, errores: [], sinTienda: new Set(), tiendasCreadas: [], reordenadas: 0 };
+  let salto = 0;
+  for (let vuelta = 0; vuelta < 15; vuelta++) {
+    const r = await funcionDrive({ accion: 'sync', forzar: Boolean(body.forzar), salto });
+    total.revisados = r.revisados; total.omitidos = r.omitidos; total.pendientes = r.pendientes;
+    total.procesados.push(...r.procesados); total.errores.push(...r.errores); total.tiendasCreadas.push(...r.tiendasCreadas);
+    r.sinTienda.forEach((s) => total.sinTienda.add(s)); total.reordenadas += r.reordenadas || 0;
+    if (body.forzar ? r.siguiente == null : !r.pendientes) break;
+    if (body.forzar) salto = r.siguiente;
+  }
+  return { ...total, sinTienda: [...total.sinTienda] };
+});
 ruta('GET', '/api/drive/archivos', async () => {
   const archivos = ok(await sb.from('archivos_drive').select('*').order('procesado_en', { ascending: false }).limit(200));
   return { ultima: archivos[0] ? horaLocal(archivos[0].procesado_en) : null,
