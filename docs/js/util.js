@@ -48,10 +48,12 @@ export function aviso(texto, error = false) {
 }
 
 // ---- Modal: devuelve los valores del formulario o null si se cancela
-export function modal(html) {
+// Con { eliminar: true } agrega un botón Eliminar: en ese caso devuelve { _eliminar: true }.
+export function modal(html, { eliminar = false } = {}) {
   const dlg = document.getElementById('modal');
   dlg.innerHTML = `<form method="dialog">${html}
     <div class="fila" style="margin-top:16px;justify-content:flex-end">
+      ${eliminar ? '<button value="eliminar" class="peligro" formnovalidate style="margin-right:auto">Eliminar</button>' : ''}
       <button value="cancelar" formnovalidate>Cancelar</button>
       <button value="ok" class="primario">Guardar</button>
     </div></form>`;
@@ -59,6 +61,7 @@ export function modal(html) {
   dlg.querySelector('input, textarea, select')?.focus();
   return new Promise((ok) => {
     dlg.addEventListener('close', () => {
+      if (dlg.returnValue === 'eliminar') return ok({ _eliminar: true });
       if (dlg.returnValue !== 'ok') return ok(null);
       ok(Object.fromEntries(new FormData(dlg.querySelector('form'))));
     }, { once: true });
@@ -74,4 +77,8 @@ export const TIPOS_NOTA = {
   creativo: 'Creativo / anuncio',
   publico: 'Público / segmentación',
   otro: 'Otro',
+};
+export const ICONOS_NOTA = {
+  campana_nueva: '🆕', modificacion: '✏️', presupuesto: '💰', pausa: '⏸️',
+  activacion: '▶️', creativo: '🎨', publico: '🎯', otro: '📝',
 };

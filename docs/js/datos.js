@@ -262,6 +262,10 @@ ruta('POST', '/api/notas', async ({ body }) => {
     tienda_id: Number(body.tienda_id), fecha: body.fecha, tipo: body.tipo || 'modificacion', descripcion: body.descripcion.trim(),
   }).select().single());
 });
+ruta('PUT', '/api/notas/:id', async ({ id, body }) => {
+  if (!esFecha(body.fecha) || !body.descripcion?.trim()) throw new Error('Fecha y descripción son obligatorias');
+  return ok(await sb.from('notas_cambios').update({ tipo: body.tipo || 'modificacion', fecha: body.fecha, descripcion: body.descripcion.trim() }).eq('id', id).select().single());
+});
 ruta('DELETE', '/api/notas/:id', async ({ id }) => { ok(await sb.from('notas_cambios').delete().eq('id', id)); return { ok: true }; });
 
 // ---- Presupuesto

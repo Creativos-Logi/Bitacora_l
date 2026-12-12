@@ -1,6 +1,6 @@
 import {
   api, esc, dinero, entero, pct, cprDe, hoy, sumarDias, rangoFechas, DIAS, diaSemana,
-  fechaCorta, fechaLarga, diasDelMes, aviso, modal, TIPOS_NOTA,
+  fechaCorta, fechaLarga, diasDelMes, aviso, modal, TIPOS_NOTA, ICONOS_NOTA,
 } from './js/util.js';
 import { grafico, sparkline, tendencia, etiquetaTendencia } from './js/graficos.js';
 import { sb, sesionActual, iniciarSesion, cerrarSesion } from './js/datos.js';
@@ -73,6 +73,47 @@ function estadoCpr({ gasto, mensajes, cpr }) {
   return { clase: 'ok', texto: '✔ Muy bueno', nivel: 0 };
 }
 
+// ---- Notas compactas: un ícono por tipo + el texto (2 líneas, "ver más" si es largo). Clic = editar.
+const notasPorId = new Map();
+const leyendaNotas = () => `<span class="leyenda-notas">${Object.entries(TIPOS_NOTA).map(([k, v]) => `${ICONOS_NOTA[k]} ${esc(v)}`).join(' · ')}</span>`;
+function notasHtml(notas, { max = 2, umbral = 110 } = {}) {
+  if (!notas.length) return '<span class="muted pequeño">Sin cambios hoy</span>';
+  const item = (n) => {
+    notasPorId.set(n.id, n);
+    return `<div class="nota" data-editar-nota="${n.id}" title="${esc(TIPOS_NOTA[n.tipo] || n.tipo)} · clic para editar">
+      <span class="nota-ico">${ICONOS_NOTA[n.tipo] || '📝'}</span>
+      <span class="nota-txt">${esc(n.descripcion)}${n.descripcion.length > umbral ? ' <span class="ver-mas" data-vermas>ver más</span>' : ''}</span></div>`;
+  };
+  const resto = notas.slice(max);
+  return `<div class="notas">${notas.slice(0, max).map(item).join('')}
+    ${resto.length ? `<div class="notas-resto" hidden>${resto.map(item).join('')}</div><span class="ver-mas" data-mas>+${resto.length} más</span>` : ''}</div>`;
+}
+async function editarNota(n) {
+  if (!n) return;
+  const v = await modal(`<h3>Editar nota${n.nombre ? ` · ${esc(n.nombre)}` : ''}</h3>
+    <div class="formulario" style="grid-template-columns:1fr">
+      <label class="campo">Tipo de cambio<select name="tipo">${opcionesTipo(n.tipo)}</select></label>
+      <label class="campo">Fecha del cambio<input type="date" name="fecha" value="${n.fecha}" required></label>
+      <label class="campo">¿Qué hiciste?<textarea name="descripcion" required style="min-height:140px">${esc(n.descripcion)}</textarea></label>
+    </div>`, { eliminar: true });
+  if (!v) return;
+  try {
+    if (v._eliminar) {
+      if (!confirm('¿Eliminar esta nota?')) return;
+      await api('DELETE', `/api/notas/${n.id}`); aviso('Nota eliminada');
+    } else { await api('PUT', `/api/notas/${n.id}`, v); aviso('Nota actualizada'); }
+    navegar();
+  } catch (e) { aviso(e.message, true); }
+}
+vista.addEventListener('click', (e) => {
+  const mas = e.target.closest('[data-mas]');
+  if (mas) { const r = mas.previousElementSibling; r.hidden = !r.hidden; mas.textContent = r.hidden ? `+${r.children.length} más` : 'ver menos'; return; }
+  const vm = e.target.closest('[data-vermas]');
+  if (vm) { e.stopPropagation(); const n = vm.closest('.nota'); n.classList.toggle('abierta'); vm.textContent = n.classList.contains('abierta') ? 'ver menos' : 'ver más'; return; }
+  const n = e.target.closest('[data-editar-nota]');
+  if (n) editarNota(notasPorId.get(Number(n.dataset.editarNota)));
+});
+
 async function nuevaNota(tienda, fecha) {
   const v = await modal(`<h3>Nota de cambio · ${esc(tienda.nombre)}</h3>
     <p class="muted pequeño">Se guarda solo para esta tienda el ${fechaLarga(fecha)}. No afecta otros días ni otras tiendas.</p>
@@ -99,7 +140,8 @@ async function vBitacora() {
     <div class="cabecera">
       <div><h2>Bitácora del día</h2>
         <div class="sub">Día de trabajo <b>${fechaLarga(d.dia)}</b> · se llenan los datos del <b>${fechaLarga(d.fecha_datos)}</b></div>
-        <div style="margin-top:6px">${leyendaSemaforo()}</div></div>
+        <div style="margin-top:6px">${leyendaSemaforo()}</div>
+        <div class="sub" style="margin-top:4px">${leyendaNotas()}</div></div>
       <div class="fila">${selectorDia()}
         ${filtrosTiendas(todas)}
         <input id="buscar" placeholder="Buscar tienda…" value="${esc(filtro)}">
@@ -140,8 +182,8 @@ async function vBitacora() {
       <td class="num muted">${dinero(t.cpr_prom7)}</td>
       <td class="num">${celda('ventas', m.ventas)}</td>
       <td class="num">${m.ventas > 0 ? dinero(m.gasto / m.ventas) : '—'}</td>
-      <td><button class="mini" data-nota="${t.id}">+ Nota</button>
-        ${t.notas.map((n) => `<span class="chip-nota" title="${esc(TIPOS_NOTA[n.tipo] || n.tipo)}: ${esc(n.descripcion)}"><span class="tipo">${esc(TIPOS_NOTA[n.tipo] || n.tipo)}</span> ${esc(n.descripcion)}</span>`).join('')}</td>
+      <td class="notas-celda"><button class="mini" data-nota="${t.id}">+ Nota</button>
+        ${t.notas.length ? notasHtml(t.notas) : ''}</td>
     </tr>`;
   };
   const pintar = () => {
@@ -235,9 +277,7 @@ async function vPrioridad() {
     return (b.cpr ?? 0) - (a.cpr ?? 0);
   });
   const conteo = (c) => items.filter((x) => x.est.clase === c).length;
-  const chipsNotas = (t) => t.notas.length
-    ? t.notas.map((n) => `<span class="chip-nota" style="max-width:none;white-space:normal"><span class="tipo">${esc(TIPOS_NOTA[n.tipo] || n.tipo)}</span> ${esc(n.descripcion)}</span>`).join('')
-    : '<span class="muted pequeño">Sin cambios hoy</span>';
+  const chipsNotas = (t) => notasHtml(t.notas, { max: 3, umbral: 200 });
   const sugerencia = ({ t, m, cpr, prev, est }) => {
     const s = [];
     if (est.nivel === 3) s.push(`Gastó ${dinero(m.gasto)} sin mensajes: revisar anuncios o pausar.`);
@@ -253,6 +293,7 @@ async function vPrioridad() {
     <div class="cabecera">
       <div><h2>Acción prioritaria</h2>
         <div class="sub">Ordenado por CPR más alto · datos del <b>${fechaLarga(d.fecha_datos)}</b></div>
+        <div class="sub">${leyendaNotas()}</div>
         <div style="margin-top:6px">${leyendaSemaforo()}</div></div>
       <div class="fila">${filtrosTiendas(todas)}${selectorDia()}</div>
     </div>
@@ -391,12 +432,13 @@ async function vCambios() {
           const antes = cprVentana(n.tienda_id, sumarDias(n.fecha, -3), 3);
           const despues = cprVentana(n.tienda_id, n.fecha, 3);
           const d = antes && despues ? (despues / antes - 1) * 100 : null;
+          notasPorId.set(n.id, n);
           return `<tr><td>${fechaLarga(n.fecha)}</td><td><b>${esc(n.nombre)}</b></td>
-            <td><span class="tipo">${esc(TIPOS_NOTA[n.tipo] || n.tipo)}</span></td>
+            <td title="${esc(TIPOS_NOTA[n.tipo] || n.tipo)}" style="font-size:18px;text-align:center">${ICONOS_NOTA[n.tipo] || '📝'}</td>
             <td style="white-space:normal;min-width:260px">${esc(n.descripcion)}</td>
             <td class="num">${dinero(antes)} → ${dinero(despues)} ${d == null ? '' : `<span class="${d > 0 ? 'delta-mal' : 'delta-bien'}">${d > 0 ? '▲' : '▼'} ${pct(d)}</span>`}</td>
             <td class="muted pequeño">${esc(n.creado_en)}</td>
-            <td><button class="mini peligro" data-borrar="${n.id}">Eliminar</button></td></tr>`;
+            <td style="white-space:nowrap"><button class="mini" data-editar-nota="${n.id}">Editar</button> <button class="mini peligro" data-borrar="${n.id}">Eliminar</button></td></tr>`;
         }).join('')}</tbody></table>` : '<div class="vacio">No hay cambios registrados con estos filtros</div>'}
     </div>`;
   vista.querySelectorAll('.tarjeta.fila [name]').forEach((el) => el.addEventListener('change', () => { f[el.name] = el.value; vCambios(); }));
