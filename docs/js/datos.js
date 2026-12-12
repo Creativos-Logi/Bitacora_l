@@ -292,11 +292,14 @@ ruta('PUT', '/api/presupuesto', async ({ body }) => {
 
 // ---- Registro
 ruta('GET', '/api/registro', async ({ q }) => {
-  let c = sb.from('registro').select('*, tiendas(nombre)').order('id', { ascending: false }).limit(Math.min(Number(q.limite) || 300, 1000));
+  // "registro" no está enlazada a "tiendas" (así el historial sobrevive si se borra una tienda): el nombre se busca aparte.
+  let c = sb.from('registro').select('*').order('id', { ascending: false }).limit(Math.min(Number(q.limite) || 300, 1000));
   if (q.entidad) c = c.eq('entidad', q.entidad);
   if (q.tienda_id) c = c.eq('tienda_id', Number(q.tienda_id));
   if (q.q) c = c.ilike('datos', `%${q.q}%`);
-  return ok(await c).map(({ tiendas, ...r }) => ({ ...r, nombre: tiendas?.nombre, fecha_hora: horaLocal(r.fecha_hora) }));
+  const [filas, tiendas] = await Promise.all([c.then(ok), sb.from('tiendas').select('id, nombre').then(ok)]);
+  const nombres = new Map(tiendas.map((t) => [t.id, t.nombre]));
+  return filas.map((r) => ({ ...r, nombre: r.tienda_id ? (nombres.get(r.tienda_id) || `tienda borrada (#${r.tienda_id})`) : null, fecha_hora: horaLocal(r.fecha_hora) }));
 });
 
 // ---- Configuración

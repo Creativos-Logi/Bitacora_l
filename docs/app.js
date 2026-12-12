@@ -235,6 +235,9 @@ async function vPrioridad() {
     return (b.cpr ?? 0) - (a.cpr ?? 0);
   });
   const conteo = (c) => items.filter((x) => x.est.clase === c).length;
+  const chipsNotas = (t) => t.notas.length
+    ? t.notas.map((n) => `<span class="chip-nota" style="max-width:none;white-space:normal"><span class="tipo">${esc(TIPOS_NOTA[n.tipo] || n.tipo)}</span> ${esc(n.descripcion)}</span>`).join('')
+    : '<span class="muted pequeño">Sin cambios hoy</span>';
   const sugerencia = ({ t, m, cpr, prev, est }) => {
     const s = [];
     if (est.nivel === 3) s.push(`Gastó ${dinero(m.gasto)} sin mensajes: revisar anuncios o pausar.`);
@@ -262,12 +265,12 @@ async function vPrioridad() {
     <div class="tarjeta" style="padding:0">
       ${items.map((x, i) => `<div class="prioridad ${x.est.clase}">
         <div class="rango">${i + 1}</div>
-        <div><b>${esc(x.t.nombre)}</b><div><span class="estado ${x.est.clase}">${x.est.texto}</span></div></div>
+        <div><b>${esc(x.t.nombre)}</b><div><span class="estado ${x.est.clase}" title="${esc(sugerencia(x))}">${x.est.texto}</span></div></div>
         <div><div class="etq">CPR</div><div class="valor"><span class="${claseCpr(x.cpr)}" style="padding:0 6px;border-radius:6px">${dinero(x.cpr)}</span></div></div>
         <div><div class="etq">Día anterior</div><div>${dinero(x.prev)}</div></div>
         <div><div class="etq">Prom. 7 días</div><div>${dinero(x.t.cpr_prom7)}</div></div>
         <div><div class="etq">Gasto · Mensajes</div><div>${dinero(x.m.gasto)} · ${entero(x.m.mensajes)}</div></div>
-        <div class="fila"><span class="pequeño" style="flex:1;white-space:normal">${esc(sugerencia(x))}</span>
+        <div class="fila"><div style="flex:1">${chipsNotas(x.t)}</div>
           <button class="mini" data-nota="${x.t.id}">+ Nota</button></div>
       </div>`).join('') || '<div class="vacio">Sin tiendas</div>'}
     </div>`;
