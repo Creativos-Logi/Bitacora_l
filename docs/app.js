@@ -91,7 +91,9 @@ async function nuevaNota(tienda, fecha) {
 async function vBitacora() {
   const d = await api('GET', `/api/tablero?dia=${estado.dia}`);
   const todas = d.tiendas;
-  d.tiendas = todas.filter(pasaFiltro);
+  const filtradas = todas.filter(pasaFiltro);
+  const nOcultas = filtradas.filter((t) => t.oculta).length;
+  d.tiendas = estado.verOcultas ? filtradas : filtradas.filter((t) => !t.oculta);
   const filtro = estado.filtroBitacora || '';
   vista.innerHTML = `
     <div class="cabecera">
@@ -101,6 +103,7 @@ async function vBitacora() {
       <div class="fila">${selectorDia()}
         ${filtrosTiendas(todas)}
         <input id="buscar" placeholder="Buscar tienda…" value="${esc(filtro)}">
+        ${nOcultas ? `<button id="ocultas" title="Tiendas que no vienen en el archivo de ese día o están desactivadas">${estado.verOcultas ? 'Ocultar' : 'Mostrar'} ocultas (${nOcultas})</button>` : ''}
         <button id="sync" title="Traer datos de Meta / Pancake / ventas">⟳ Actualizar datos</button></div>
     </div>
     <div class="tarjeta tabla-wrap">
@@ -113,6 +116,7 @@ async function vBitacora() {
     </div>`;
   enlazarDia(vBitacora);
   enlazarFiltros(vBitacora);
+  vista.querySelector('#ocultas')?.addEventListener('click', () => { estado.verOcultas = !estado.verOcultas; vBitacora(); });
   if (!d.tiendas.length) return;
 
   const tbody = vista.querySelector('tbody');
@@ -124,9 +128,9 @@ async function vBitacora() {
     const delta = cpr != null && cprPrev ? (cpr / cprPrev - 1) * 100 : null;
     const est = estadoCpr({ gasto: m.gasto, mensajes: m.mensajes, cpr });
     const celda = (campo, val) => `<input class="celda" data-campo="${campo}" inputmode="decimal" value="${val ?? ''}" placeholder="—">`;
-    return `<tr data-id="${t.id}" data-nombre="${esc(t.nombre.toLowerCase())}" ${filtro && !t.nombre.toLowerCase().includes(filtro.toLowerCase()) ? 'hidden' : ''}>
+    return `<tr data-id="${t.id}" data-nombre="${esc(t.nombre.toLowerCase())}" class="${t.oculta ? 'oculta' : ''}" ${filtro && !t.nombre.toLowerCase().includes(filtro.toLowerCase()) ? 'hidden' : ''}>
       <td class="pos">${i + 1}</td>
-      <td><b>${esc(t.nombre)}</b>${t.grupo || t.coordinador ? `<div class="muted pequeño">${esc([t.grupo, t.coordinador, t.trafiker].filter(Boolean).join(' · '))}</div>` : ''}</td>
+      <td><b>${esc(t.nombre)}</b>${t.desactiva ? ' <span class="estado neutro" title="En el archivo de Drive viene como DESACTIVA">desactiva</span>' : ''}${t.oculta ? ' <span class="estado neutro">oculta</span>' : ''}${t.grupo || t.coordinador ? `<div class="muted pequeño">${esc([t.grupo, t.coordinador, t.trafiker].filter(Boolean).join(' · '))}</div>` : ''}</td>
       <td class="num">${m.presupuesto ? `${dinero(m.presupuesto)}<div class="pequeño ${m.gasto > m.presupuesto * 1.05 ? 'delta-mal' : 'muted'}">${Math.round((m.gasto || 0) / m.presupuesto * 100)}% gastado</div>` : '<span class="muted">—</span>'}</td>
       <td class="num">${celda('gasto', m.gasto)}</td>
       <td class="num">${celda('mensajes', m.mensajes)}</td>
@@ -214,7 +218,7 @@ async function sincronizar(fecha, despues) {
 async function vPrioridad() {
   const d = await api('GET', `/api/tablero?dia=${estado.dia}`);
   const todas = d.tiendas;
-  d.tiendas = todas.filter(pasaFiltro);
+  d.tiendas = todas.filter(pasaFiltro).filter((t) => !t.oculta);
   const items = d.tiendas.map((t) => {
     const m = t.metrica || {};
     const cpr = cprDe(m.gasto, m.mensajes);

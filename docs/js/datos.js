@@ -169,14 +169,22 @@ ruta('GET', '/api/tablero', async ({ q }) => {
     p.g += Number(m.gasto); p.m += m.mensajes;
     prom7.set(m.tienda_id, p);
   }
-  return {
-    dia, fecha_datos: fechaDatos, fecha_anterior: anterior,
-    tiendas: tiendas.map((t) => {
-      const p = prom7.get(t.id);
-      return { ...t, metrica: actual.get(t.id) || null, previa: previo.get(t.id) || null,
-        cpr_prom7: p && p.m > 0 ? p.g / p.m : null, notas: notas.filter((n) => n.tienda_id === t.id) };
-    }),
-  };
+  // Si ese día hay archivo de Drive (las métricas traen "posicion"), la bitácora se ve igual que el archivo:
+  // su orden, y ocultas las líneas que no vienen o están DESACTIVA sin gasto. Sin archivo: orden general.
+  const hayArchivo = [...actual.values()].some((m) => m.posicion != null);
+  const lista = tiendas.map((t) => {
+    const p = prom7.get(t.id);
+    const m = actual.get(t.id) || null;
+    const desactiva = m?.posicion != null && !/^ACTIV/i.test(m.estado_linea || 'ACTIVA');
+    const oculta = hayArchivo && (m?.posicion == null ? !m : desactiva && !(m.gasto > 0));
+    return { ...t, metrica: m, previa: previo.get(t.id) || null, desactiva, oculta,
+      cpr_prom7: p && p.m > 0 ? p.g / p.m : null, notas: notas.filter((n) => n.tienda_id === t.id) };
+  });
+  if (hayArchivo) {
+    const clave = (t) => [t.oculta ? 1 : 0, t.metrica?.posicion ?? 1e9, t.orden];
+    lista.sort((a, b) => { const x = clave(a), y = clave(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; });
+  }
+  return { dia, fecha_datos: fechaDatos, fecha_anterior: anterior, hay_archivo: hayArchivo, tiendas: lista };
 });
 
 // ---- Métricas

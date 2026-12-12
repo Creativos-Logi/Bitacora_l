@@ -335,7 +335,7 @@ function fechaDeNombre(nombre: string): string | null {
 
 type FilaDatos = {
   nombre: string; numero: string; fecha: string; estado: string;
-  attrs: Record<string, string>; valores: Record<string, number | null>;
+  attrs: Record<string, string>; valores: Record<string, number | null>; pos: number;
 };
 
 // Convierte las filas del archivo en registros limpios (sin tocar la base de datos).
@@ -368,7 +368,7 @@ function extraer(filas: Fila[], a: Archivo, cfg: Record<string, string>) {
       nombre: nombre || (c.tienda === undefined ? nombreArchivo : numero), numero, estado: txt(f, 'estado').toUpperCase(),
       fecha: fechaDeSerieExcel(cruda) || parsearFecha(String(cruda).slice(0, 10)) || fechaRespaldo,
       attrs: Object.fromEntries(ATRIBUTOS.map((k) => [k, txt(f, k)]).filter(([, v]) => v)),
-      valores,
+      valores, pos: salida.length + 1,
     });
   }
   return { registros: salida, columnas: Object.fromEntries(Object.entries(c).map(([k, i]) => [k, String(encabezados[i])])), conTienda: c.tienda !== undefined };
@@ -450,14 +450,13 @@ class Tiendas {
       if (t && !ids.includes(t.id)) ids.push(t.id);
     }
     const resto = [...this.lista].filter((t) => !ids.includes(t.id)).sort((a, b) => (a.orden || 0) - (b.orden || 0)).map((t) => t.id);
-    const filas = [...ids, ...resto].map((id, i) => ({ id, nombre: this.lista.find((t) => t.id === id)!.nombre, orden: i + 1 }))
-      .filter((f) => this.lista.find((t) => t.id === f.id)!.orden !== f.orden);
-    for (let i = 0; i < filas.length; i += 200) {
-      const { error } = await db.from('tiendas').upsert(filas.slice(i, i + 200), { onConflict: 'id' });
-      if (error) throw new Error(`No pude reordenar tiendas: ${error.message}`);
-    }
-    for (const f of filas) this.lista.find((t) => t.id === f.id)!.orden = f.orden;
-    return filas.length;
+    const todas = [...ids, ...resto];
+    const cambian = todas.filter((id, i) => this.lista.find((t) => t.id === id)!.orden !== i + 1).length;
+    if (!cambian) return 0;
+    const { error } = await db.rpc('reordenar_tiendas', { ids: todas });
+    if (error) throw new Error(`No pude reordenar tiendas: ${error.message}`);
+    todas.forEach((id, i) => { this.lista.find((t) => t.id === id)!.orden = i + 1; });
+    return cambian;
   }
 }
 
@@ -470,6 +469,8 @@ function agrupar(registros: FilaDatos[], tiendas: Tiendas) {
     if (!t) { sinTienda.add(r.nombre || r.numero); continue; }
     const k = `${t.id}|${r.fecha}`;
     const m = acumulado.get(k) || { tienda_id: t.id, fecha: r.fecha };
+    m.posicion = Math.min(Number(m.posicion ?? Infinity), r.pos);
+    if (r.estado) m.estado_linea = m.estado_linea === 'ACTIVA' || /^ACTIV/.test(r.estado) ? 'ACTIVA' : r.estado;
     for (const [campo, v] of Object.entries(r.valores)) {
       if (v == null && m[campo] !== undefined) continue;
       m[campo] = v == null ? (m[campo] ?? null) : Number(m[campo] || 0) + v;
