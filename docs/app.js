@@ -302,6 +302,19 @@ async function vPrioridad() {
     return (b.cpr ?? 0) - (a.cpr ?? 0);
   });
   const conteo = (c) => items.filter((x) => x.est.clase === c).length;
+  // Gasto del día frente a su presupuesto diario (si lo tiene)
+  const barraGasto = (m) => {
+    if (!m.presupuesto) return '';
+    const uso = (m.gasto || 0) / m.presupuesto;
+    return `<div class="medidor ${uso > 1.05 ? 'critico' : uso > 1 ? 'aviso' : ''}" title="Presupuesto del día ${dinero(m.presupuesto)}"><div style="width:${Math.min(100, uso * 100)}%"></div></div>
+      <div class="pequeño ${uso > 1.05 ? 'delta-mal' : 'muted'}">${Math.round(uso * 100)}% de ${dinero(m.presupuesto)}</div>`;
+  };
+  // Mensajes frente al día anterior
+  const deltaMensajes = (m, previa) => {
+    if (m.mensajes == null || previa?.mensajes == null) return '';
+    const d = m.mensajes - previa.mensajes;
+    return `<div class="pequeño ${d > 0 ? 'delta-bien' : d < 0 ? 'delta-mal' : 'muted'}">${d > 0 ? `▲ +${d}` : d < 0 ? `▼ ${d}` : '= igual'} vs ayer</div>`;
+  };
   const chipsNotas = (t) => notasHtml(t.notas, { max: 3, umbral: 200 });
   const sugerencia = ({ t, m, cpr, prev, est }) => {
     const s = [];
@@ -333,9 +346,9 @@ async function vPrioridad() {
         <div class="rango">${i + 1}</div>
         <div><b>${esc(x.t.nombre)}</b><div><span class="estado ${x.est.clase}" title="${esc(sugerencia(x))}">${x.est.texto}</span></div></div>
         <div><div class="etq">CPR</div><div class="valor"><span class="${claseCpr(x.cpr)}" style="padding:0 6px;border-radius:6px">${dinero(x.cpr)}</span></div></div>
-        <div><div class="etq">Día anterior</div><div>${dinero(x.prev)}</div></div>
-        <div><div class="etq">Prom. 7 días</div><div>${dinero(x.t.cpr_prom7)}</div></div>
-        <div><div class="etq">Gasto · Mensajes</div><div>${dinero(x.m.gasto)} · ${entero(x.m.mensajes)}</div></div>
+        <div><div class="etq">GASTO</div><div class="valor">${dinero(x.m.gasto)}</div>${barraGasto(x.m)}</div>
+        <div><div class="etq">MENSAJES</div><div class="valor">💬 ${entero(x.m.mensajes)}</div>${deltaMensajes(x.m, x.t.previa)}</div>
+        <div class="refs"><div><span class="etq">CPR ayer</span> ${dinero(x.prev)}</div><div><span class="etq">CPR prom. 7d</span> ${dinero(x.t.cpr_prom7)}</div></div>
         <div class="fila"><div style="flex:1">${chipsNotas(x.t)}</div>
           <button class="mini" data-nota="${x.t.id}">+ Nota</button></div>
       </div>`).join('') || '<div class="vacio">Sin tiendas</div>'}

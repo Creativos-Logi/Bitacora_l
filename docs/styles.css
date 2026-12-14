@@ -135,11 +135,13 @@ tr.oculta { opacity: .55; }
 .tipo { font-size: 11px; text-transform: uppercase; letter-spacing: .03em; color: var(--tinta-2); }
 
 /* Acción prioritaria */
-.prioridad { display: grid; grid-template-columns: 44px 1.2fr repeat(4, .8fr) 3fr; gap: 12px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--borde); }
+.prioridad { display: grid; grid-template-columns: 44px 1.2fr .9fr 1.1fr .9fr .8fr 3fr; gap: 12px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--borde); }
 .prioridad:last-child { border-bottom: 0; }
 .prioridad .rango { font-size: 20px; font-weight: 700; color: var(--tinta-2); text-align: center; }
-.prioridad .valor { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.prioridad .etq { font-size: 11px; color: var(--tinta-2); }
+.prioridad .valor { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.prioridad .etq { font-size: 11px; color: var(--tinta-2); letter-spacing: .03em; }
+.prioridad .medidor { min-width: 0; height: 6px; margin-top: 4px; }
+.prioridad .refs { font-size: 12px; color: var(--tinta-2); line-height: 1.6; }
 .prioridad.critico { border-left: 4px solid var(--critico); }
 .prioridad.aviso { border-left: 4px solid var(--aviso); }
 .prioridad.ok { border-left: 4px solid var(--ok); }
