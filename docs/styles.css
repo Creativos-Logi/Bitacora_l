@@ -105,6 +105,8 @@ td input.celda.guardado { background: var(--ok-suave); transition: background .6
 td.sticky, th.sticky { position: sticky; left: 0; background: var(--superficie); z-index: 2; box-shadow: 1px 0 0 var(--borde); }
 .pos { color: var(--tinta-2); width: 32px; }
 tr.oculta { opacity: .55; }
+.filtros-grupo { display: contents; }
+.filtros-grupo input[type="search"] { min-width: 170px; }
 .muted { color: var(--tinta-2); }
 .pequeño { font-size: 12px; }
 

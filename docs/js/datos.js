@@ -19,6 +19,8 @@ const ok = ({ data, error }) => {
   if (error) {
     if (/duplicate key|unique/i.test(error.message)) throw new Error('Ya existe un registro con ese nombre/fecha');
     if (/JWT expired|invalid JWT|not authenticated/i.test(error.message)) throw new Error('Tu sesión expiró. Vuelve a iniciar sesión.');
+    const sinTabla = error.message.match(/Could not find the table 'public\.(\w+)'/i);
+    if (sinTabla) throw new Error(`Falta crear la tabla "${sinTabla[1]}": ejecuta la migración correspondiente de supabase/migraciones en el SQL Editor.`);
     if (/permission denied/i.test(error.message)) throw new Error(`La base de datos no dio permiso (${error.message}). Ejecuta supabase/migraciones/003_permisos.sql en Supabase.`);
     throw new Error(error.message);
   }
@@ -292,6 +294,34 @@ ruta('PUT', '/api/presupuesto', async ({ body }) => {
   ok(await sb.from('presupuestos').upsert(
     { tienda_id: Number(body.tienda_id), mes: body.mes, monto: parsearNumero(body.monto) ?? 0 }, { onConflict: 'tienda_id,mes' }));
   return { ok: true };
+});
+
+// ---- Importantes: privados por usuario (la base solo deja ver/editar los propios)
+const PRIORIDADES = ['alta', 'media', 'baja'];
+ruta('GET', '/api/importantes', async () => ok(await sb.from('importantes').select('*').order('id')));
+ruta('POST', '/api/importantes', async ({ body }) => {
+  if (!body.texto?.trim()) throw new Error('Escribe el pendiente');
+  return ok(await sb.from('importantes').insert({
+    texto: body.texto.trim(), prioridad: PRIORIDADES.includes(body.prioridad) ? body.prioridad : 'media', tienda_id: body.tienda_id ? Number(body.tienda_id) : null,
+  }).select().single());
+});
+ruta('PUT', '/api/importantes/:id', async ({ id, body }) => {
+  const c = {};
+  if (body.texto !== undefined) { if (!body.texto.trim()) throw new Error('Escribe el pendiente'); c.texto = body.texto.trim(); }
+  if (PRIORIDADES.includes(body.prioridad)) c.prioridad = body.prioridad;
+  if (body.tienda_id !== undefined) c.tienda_id = body.tienda_id ? Number(body.tienda_id) : null;
+  if (body.hecho !== undefined) { c.hecho = Boolean(body.hecho); c.hecho_en = c.hecho ? new Date().toISOString() : null; }
+  return ok(await sb.from('importantes').update(c).eq('id', id).select().single());
+});
+ruta('DELETE', '/api/importantes/completados', async () => { ok(await sb.from('importantes').delete().eq('hecho', true)); return { ok: true }; });
+ruta('DELETE', '/api/importantes/:id', async ({ id }) => { ok(await sb.from('importantes').delete().eq('id', id)); return { ok: true }; });
+// Pasa a la cuenta los pendientes que estaban guardados solo en el navegador
+ruta('POST', '/api/importantes/migrar', async ({ body }) => {
+  const filas = (body.items || []).filter((x) => x.texto).map((x) => ({
+    texto: String(x.texto).trim(), prioridad: PRIORIDADES.includes(x.nivel) ? x.nivel : 'media', hecho: Boolean(x.hecho), hecho_en: x.hecho ? new Date().toISOString() : null,
+  }));
+  if (filas.length) ok(await sb.from('importantes').insert(filas));
+  return { creados: filas.length };
 });
 
 // ---- Registro
