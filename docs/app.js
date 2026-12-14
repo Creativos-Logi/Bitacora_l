@@ -8,7 +8,7 @@ import { sb, sesionActual, iniciarSesion, cerrarSesion } from './js/datos.js';
 // El día de trabajo SIEMPRE arranca en hoy; los datos mostrados son los del día anterior.
 const CLAVE_FILTROS = 'bitacora.filtros';
 const filtrosGuardados = () => { try { return JSON.parse(localStorage.getItem(CLAVE_FILTROS)) || {}; } catch { return {}; } };
-const estado = { dia: hoy(), rangoHist: 14, ordenHist: 'orden', rangoStats: '30', tiendaStats: '', filtros: { grupo: '', coordinador: '', trafiker: '', q: '', ...filtrosGuardados() } };
+const estado = { dia: hoy(), rangoHist: 14, ordenHist: 'orden', rangoStats: '30', tiendaStats: '', filtros: { producto: '', grupo: '', coordinador: '', trafiker: '', q: '', ...filtrosGuardados() } };
 const vista = document.getElementById('vista');
 
 // ------------------------------------------------------------------ comunes
@@ -25,7 +25,13 @@ const opcionesTiendas = (tiendas, sel = '', todas = 'Todas las tiendas') =>
 // Barra de filtros común a todas las secciones: búsqueda + grupo / coordinador / trafiker.
 // Se recuerda al cambiar de sección y al recargar la página.
 const sinTildes = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-const ATRIBUTOS_FILTRO = ['grupo', 'coordinador', 'trafiker'];
+const ATRIBUTOS_FILTRO = ['producto', 'grupo', 'coordinador', 'trafiker'];
+// Tipo de tienda (columna "producto" del archivo de Drive: CAMISETAS, PIJAMAS…) como etiqueta pequeña junto al nombre
+const etiquetaProducto = (t) => (t?.producto ? ` <span class="producto" title="Producto">${esc(t.producto)}</span>` : '');
+// Producto de cada tienda por id, para las filas que solo traen tienda_id (se refresca en cada cambio de sección)
+const productos = new Map();
+const cargarProductos = async () => { try { for (const t of await api('GET', '/api/tiendas')) productos.set(t.id, t.producto); } catch { /* sin etiqueta */ } };
+const etiquetaProductoId = (id) => etiquetaProducto({ producto: productos.get(id) });
 const hayFiltros = () => Object.values(estado.filtros).some(Boolean);
 function filtrosTiendas(tiendas) {
   const sel = (campo, etiqueta) => {
@@ -35,7 +41,7 @@ function filtrosTiendas(tiendas) {
       ${valores.map((v) => `<option value="${esc(v)}" ${estado.filtros[campo] === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
   };
   return `<span class="filtros-grupo"><input type="search" data-busca placeholder="Buscar…" value="${esc(estado.filtros.q)}" title="Busca por tienda (y por el texto de cada sección)">
-    ${sel('grupo', 'Grupo')}${sel('coordinador', 'Coordinador')}${sel('trafiker', 'Trafiker')}
+    ${sel('producto', 'Producto')}${sel('grupo', 'Grupo')}${sel('coordinador', 'Coordinador')}${sel('trafiker', 'Trafiker')}
     ${hayFiltros() ? '<button data-quitar-filtros title="Quitar la búsqueda y todos los filtros">✕ Quitar filtros</button>' : ''}</span>`;
 }
 // ¿La tienda cumple los filtros? "texto" es texto extra de la fila donde también puede coincidir la búsqueda.
@@ -203,7 +209,7 @@ async function vBitacora() {
     const celda = (campo, val) => `<input class="celda" data-campo="${campo}" inputmode="decimal" value="${val ?? ''}" placeholder="—">`;
     return `<tr data-id="${t.id}" data-nombre="${esc(t.nombre.toLowerCase())}" class="${t.oculta ? 'oculta' : ''}">
       <td class="pos">${i + 1}</td>
-      <td><b>${esc(t.nombre)}</b>${t.desactiva ? ' <span class="estado neutro" title="En el archivo de Drive viene como DESACTIVA">desactiva</span>' : ''}${t.oculta ? ` <span class="estado neutro">${t.metrica ? 'sin gasto' : 'no viene hoy'}</span>` : ''}${t.grupo || t.coordinador ? `<div class="muted pequeño">${esc([t.grupo, t.coordinador, t.trafiker].filter(Boolean).join(' · '))}</div>` : ''}</td>
+      <td><b>${esc(t.nombre)}</b>${etiquetaProducto(t)}${t.desactiva ? ' <span class="estado neutro" title="En el archivo de Drive viene como DESACTIVA">desactiva</span>' : ''}${t.oculta ? ` <span class="estado neutro">${t.metrica ? 'sin gasto' : 'no viene hoy'}</span>` : ''}${t.grupo || t.coordinador ? `<div class="muted pequeño">${esc([t.grupo, t.coordinador, t.trafiker].filter(Boolean).join(' · '))}</div>` : ''}</td>
       <td class="num">${m.presupuesto ? `${dinero(m.presupuesto)}<div class="pequeño ${m.gasto > m.presupuesto * 1.05 ? 'delta-mal' : 'muted'}">${Math.round((m.gasto || 0) / m.presupuesto * 100)}% gastado</div>` : '<span class="muted">—</span>'}</td>
       <td class="num">${celda('gasto', m.gasto)}</td>
       <td class="num">${celda('mensajes', m.mensajes)}</td>
@@ -344,7 +350,7 @@ async function vPrioridad() {
     <div class="tarjeta" style="padding:0">
       ${items.map((x, i) => `<div class="prioridad ${x.est.clase}">
         <div class="rango">${i + 1}</div>
-        <div><b>${esc(x.t.nombre)}</b><div><span class="estado ${x.est.clase}" title="${esc(sugerencia(x))}">${x.est.texto}</span></div></div>
+        <div><b>${esc(x.t.nombre)}</b>${etiquetaProducto(x.t)}<div><span class="estado ${x.est.clase}" title="${esc(sugerencia(x))}">${x.est.texto}</span></div></div>
         <div><div class="etq">CPR</div><div class="valor"><span class="${claseCpr(x.cpr)}" style="padding:0 6px;border-radius:6px">${dinero(x.cpr)}</span></div></div>
         <div><div class="etq">GASTO</div><div class="valor">${dinero(x.m.gasto)}</div>${barraGasto(x.m)}</div>
         <div><div class="etq">MENSAJES</div><div class="valor">💬 ${entero(x.m.mensajes)}</div>${deltaMensajes(x.m, x.t.previa)}</div>
@@ -416,7 +422,7 @@ async function vHistorico(tipo) {
           ${fechas.map((f) => `<th class="num">${DIAS[diaSemana(f)]}<br>${fechaCorta(f)}</th>`).join('')}
           <th class="num">${esCpr ? 'CPR periodo' : 'Total'}</th><th>Tendencia</th><th>Dirección</th></tr></thead>
         <tbody>${datos.map((x) => `<tr>
-          <td class="sticky"><b>${esc(x.t.nombre)}</b></td>
+          <td class="sticky"><b>${esc(x.t.nombre)}</b>${etiquetaProducto(x.t)}</td>
           ${x.serie.map((p) => {
             const sinMsg = esCpr && p.m && p.m.gasto > 0 && !p.m.mensajes;
             return `<td class="num ${sinMsg ? 'c-alerta' : esCpr ? claseCpr(p.valor) : ''}" title="${p.nota ? `Cambio: ${esc(p.nota)}` : ''}">
@@ -474,7 +480,7 @@ async function vCambios() {
           const despues = cprVentana(n.tienda_id, n.fecha, 3);
           const d = antes && despues ? (despues / antes - 1) * 100 : null;
           notasPorId.set(n.id, n);
-          return `<tr><td>${fechaLarga(n.fecha)}</td><td><b>${esc(n.nombre)}</b></td>
+          return `<tr><td>${fechaLarga(n.fecha)}</td><td><b>${esc(n.nombre)}</b>${etiquetaProductoId(n.tienda_id)}</td>
             <td title="${esc(TIPOS_NOTA[n.tipo] || n.tipo)}" style="font-size:18px;text-align:center">${ICONOS_NOTA[n.tipo] || '📝'}</td>
             <td style="white-space:normal;min-width:260px">${esc(n.descripcion)}</td>
             <td class="num">${dinero(antes)} → ${dinero(despues)} ${d == null ? '' : `<span class="${d > 0 ? 'delta-mal' : 'delta-bien'}">${d > 0 ? '▲' : '▼'} ${pct(d)}</span>`}</td>
@@ -545,7 +551,7 @@ async function vEstadisticas() {
   // Por tienda
   const porTienda = new Map();
   for (const f of filas) {
-    const x = porTienda.get(f.tienda_id) || { nombre: f.nombre, orden: f.orden, g: 0, m: 0, v: 0, mv: 0, dias: 0, cprs: [] };
+    const x = porTienda.get(f.tienda_id) || { id: f.tienda_id, nombre: f.nombre, orden: f.orden, g: 0, m: 0, v: 0, mv: 0, dias: 0, cprs: [] };
     x.g += f.gasto; x.m += f.mensajes; x.v += f.ventas || 0; x.mv += f.monto_ventas || 0;
     if (f.gasto > 0) x.dias++;
     if (f.cpr != null) x.cprs.push(f.cpr);
@@ -581,7 +587,7 @@ async function vEstadisticas() {
       <div class="kpi"><div class="etq">Gasto diario prom.</div><div class="valor">${dinero(T.g / nDias)}</div><div class="det muted">${entero(T.m / nDias)} mensajes/día</div></div>
       <div class="kpi"><div class="etq">Ventas</div><div class="valor">${entero(T.v)}</div><div class="det">${T.v ? `Conversión ${(T.v / Math.max(1, T.m) * 100).toFixed(1)}% de mensajes` : '<span class="muted">sin datos de ventas</span>'}</div></div>
       <div class="kpi"><div class="etq">Costo por venta</div><div class="valor">${T.v ? dinero(T.g / T.v) : '—'}</div><div class="det">${T.mv ? `ROAS ${(T.mv / Math.max(1, T.g)).toFixed(2)}x` : '<span class="muted">—</span>'}</div></div>
-      <div class="kpi"><div class="etq">Mejor CPR (≥10 msj)</div><div class="valor" style="font-size:18px">${mejor ? esc(mejor.nombre) : '—'}</div><div class="det">${mejor ? dinero(cprDe(mejor.g, mejor.m)) : ''}</div></div>
+      <div class="kpi"><div class="etq">Mejor CPR (≥10 msj)</div><div class="valor" style="font-size:18px">${mejor ? esc(mejor.nombre) + etiquetaProductoId(mejor.id) : '—'}</div><div class="det">${mejor ? dinero(cprDe(mejor.g, mejor.m)) : ''}</div></div>
     </div>
     <div class="rejilla">
       <div class="tarjeta"><h3>Gasto diario</h3><div id="g-gasto"></div></div>
@@ -597,7 +603,7 @@ async function vEstadisticas() {
       ${listaT.length ? `<table><thead><tr><th>Tienda</th><th class="num">Gasto</th><th class="num">% del gasto</th><th class="num">Mensajes</th>
         <th class="num">CPR</th><th class="num">CPR mín.</th><th class="num">CPR máx.</th><th class="num">Variación (σ)</th><th class="num" title="Días con CPR en verde / amarillo / rojo">Días 🟢 / 🟡 / 🔴</th>
         <th class="num">Ventas</th><th class="num">Costo/venta</th><th class="num">Conversión</th><th class="num">ROAS</th></tr></thead>
-        <tbody>${listaT.map((x) => `<tr><td><b>${esc(x.nombre)}</b></td>
+        <tbody>${listaT.map((x) => `<tr><td><b>${esc(x.nombre)}</b>${etiquetaProductoId(x.id)}</td>
           <td class="num">${dinero(x.g)}</td><td class="num">${T.g ? (x.g / T.g * 100).toFixed(1) + '%' : '—'}</td>
           <td class="num">${entero(x.m)}</td><td class="num ${claseCpr(cprDe(x.g, x.m))}"><b>${dinero(cprDe(x.g, x.m))}</b></td>
           <td class="num">${dinero(x.cprs.length ? Math.min(...x.cprs) : null)}</td><td class="num">${dinero(x.cprs.length ? Math.max(...x.cprs) : null)}</td>
@@ -620,7 +626,7 @@ async function vEstadisticas() {
   grafico(vista.querySelector('#g-msg'), serieDia((x) => x.m || null), { formato: (v) => entero(v) });
 }
 const tablaDias = (lista) => (lista.length ? `<table><thead><tr><th>Fecha</th><th>Tienda</th><th class="num">Gasto</th><th class="num">Mensajes</th><th class="num">CPR</th></tr></thead>
-  <tbody>${lista.map((f) => `<tr><td>${fechaLarga(f.fecha)}</td><td>${esc(f.nombre)}</td><td class="num">${dinero(f.gasto)}</td><td class="num">${entero(f.mensajes)}</td><td class="num"><b>${dinero(f.cpr)}</b></td></tr>`).join('')}</tbody></table>`
+  <tbody>${lista.map((f) => `<tr><td>${fechaLarga(f.fecha)}</td><td>${esc(f.nombre)}${etiquetaProductoId(f.tienda_id)}</td><td class="num">${dinero(f.gasto)}</td><td class="num">${entero(f.mensajes)}</td><td class="num"><b>${dinero(f.cpr)}</b></td></tr>`).join('')}</tbody></table>`
   : '<div class="vacio">Sin datos</div>');
 
 // ------------------------------------------------------------------ 💰 Presupuesto
@@ -649,7 +655,7 @@ async function vPresupuesto() {
       else if (proyeccion < f.monto * 0.85 && transcurridos > 3) est = '<span class="estado aviso">▼ Va por debajo</span>';
       else est = '<span class="estado ok">✔ En ritmo</span>';
     }
-    return `<tr><td><b>${esc(f.nombre)}</b></td>
+    return `<tr><td><b>${esc(f.nombre)}</b>${etiquetaProductoId(f.tienda_id)}</td>
       <td class="num"><input class="celda" data-tienda="${f.tienda_id}" value="${f.monto ?? ''}" placeholder="definir"></td>
       <td class="num">${dinero(f.gastado)}</td>
       <td><div class="medidor ${uso > 1 ? 'critico' : uso > ideal * 1.05 ? 'aviso' : ''}" title="Usado ${uso == null ? '—' : (uso * 100).toFixed(0) + '%'} · ideal a la fecha ${(ideal * 100).toFixed(0)}%"><div style="width:${Math.min(100, (uso || 0) * 100)}%"></div></div>
@@ -691,14 +697,14 @@ async function vImportantes() {
   const mapaT = mapaTiendas(tiendas);
   const peso = { alta: 0, media: 1, baja: 2 };
   lista.sort((a, b) => a.hecho - b.hecho || peso[a.prioridad] - peso[b.prioridad] || a.id - b.id);
-  const visibles = lista.filter((x) => pasaFiltroId(mapaT, x.tienda_id, x.texto));
+  const visibles = lista; // Importantes no usa los filtros de las otras secciones: siempre se ven todos
   const pendientes = visibles.filter((x) => !x.hecho).length;
   const locales = leerImpLocal();
   const porId = new Map(lista.map((x) => [x.id, x]));
   vista.innerHTML = `
     <div class="cabecera">
       <div><h2>Importantes</h2><div class="sub">Solo los ves tú (${esc(sesion?.user?.email || 'tu usuario')}). Quedan guardados en tu cuenta, en cualquier equipo.</div></div>
-      <div class="fila">${filtrosTiendas(tiendas)}${lista.some((x) => x.hecho) ? '<button id="limpiar">Borrar completados</button>' : ''}</div>
+      ${lista.some((x) => x.hecho) ? '<button id="limpiar">Borrar completados</button>' : ''}
     </div>
     ${locales.length ? `<div class="tarjeta fila">
       <span>Tienes <b>${locales.length}</b> pendiente(s) guardados solo en este navegador.</span><span class="espacio"></span>
@@ -717,16 +723,15 @@ async function vImportantes() {
         <input type="checkbox" data-hecho="${x.id}" ${x.hecho ? 'checked' : ''}>
         <span>${ICONO_PRIORIDAD[x.prioridad] || ''}</span>
         <div class="texto" data-editar-imp="${x.id}" style="cursor:pointer" title="Clic para editar">${esc(x.texto)}
-          <div class="muted pequeño">${t ? `<b>${esc(t.nombre)}</b>${t.trafiker ? ` · ${esc(t.trafiker)}` : ''} · ` : ''}${esc(new Date(x.creado_en).toLocaleString('es-CO'))}</div></div>
+          <div class="muted pequeño">${t ? `<b>${esc(t.nombre)}</b>${etiquetaProducto(t)}${t.trafiker ? ` · ${esc(t.trafiker)}` : ''} · ` : ''}${esc(new Date(x.creado_en).toLocaleString('es-CO'))}</div></div>
         <button class="mini peligro" data-borrar-imp="${x.id}">✕</button></div>`; }).join('')
-        : `<div class="vacio">${lista.length ? 'Ningún pendiente coincide con los filtros' : 'Nada importante por ahora'}</div>`}
+        : '<div class="vacio">Nada importante por ahora</div>'}
     </div>`;
-  enlazarFiltros(vImportantes);
-  const intentar = async (fn) => { try { await fn(); vImportantes(); } catch (e) { aviso(e.message, true); } };
+  const intentar = async (fn, ok) => { try { await fn(); if (ok) aviso(ok); vImportantes(); } catch (e) { aviso(e.message, true); } };
   vista.querySelector('#form-imp').addEventListener('submit', (e) => {
     e.preventDefault();
     const v = Object.fromEntries(new FormData(e.target));
-    intentar(() => api('POST', '/api/importantes', v));
+    intentar(() => api('POST', '/api/importantes', v), 'Pendiente guardado');
   });
   vista.querySelectorAll('[data-hecho]').forEach((c) => c.addEventListener('change', () =>
     intentar(() => api('PUT', `/api/importantes/${c.dataset.hecho}`, { hecho: c.checked }))));
@@ -780,7 +785,7 @@ async function vRegistro() {
       <div class="tabla-wrap" style="max-height:420px;margin-top:12px">${filas.length ? `<table>
         <thead><tr><th>Fecha datos</th><th>Tienda</th><th class="num">Gasto</th><th class="num">Mensajes</th><th class="num">CPR</th>
           <th class="num">Ventas</th><th class="num">Monto ventas</th><th>Fuente</th><th>Actualizado</th><th></th></tr></thead>
-        <tbody>${filas.map((f) => `<tr><td>${fechaLarga(f.fecha)}</td><td>${esc(f.nombre)}</td><td class="num">${dinero(f.gasto)}</td>
+        <tbody>${filas.map((f) => `<tr><td>${fechaLarga(f.fecha)}</td><td>${esc(f.nombre)}${etiquetaProductoId(f.tienda_id)}</td><td class="num">${dinero(f.gasto)}</td>
           <td class="num">${entero(f.mensajes)}</td><td class="num">${dinero(f.cpr)}</td><td class="num">${f.ventas ?? '—'}</td>
           <td class="num">${dinero(f.monto_ventas)}</td><td class="muted">${esc(f.fuente)}</td><td class="muted pequeño">${esc(f.actualizado_en)}</td>
           <td><button class="mini peligro" data-borrar-m="${f.id}">✕</button></td></tr>`).join('')}</tbody></table>` : '<div class="vacio">Sin datos en este rango</div>'}</div>
@@ -805,7 +810,7 @@ async function vRegistro() {
       <div class="tabla-wrap" style="max-height:420px;margin-top:12px"><table>
         <thead><tr><th>Fecha y hora</th><th>Tipo</th><th>Acción</th><th>Tienda</th><th>Fecha datos</th><th>Datos</th></tr></thead>
         <tbody>${movimientos.map((x) => `<tr><td class="pequeño">${esc(x.fecha_hora)}</td><td>${esc(x.entidad)}</td><td>${esc(x.accion)}</td>
-          <td>${esc(x.nombre || '')}</td><td>${x.fecha_datos ? fechaCorta(x.fecha_datos) : ''}</td><td><pre class="json">${esc(x.datos || '')}</pre></td></tr>`).join('')}</tbody>
+          <td>${esc(x.nombre || '')}${x.tienda_id ? etiquetaProductoId(x.tienda_id) : ''}</td><td>${x.fecha_datos ? fechaCorta(x.fecha_datos) : ''}</td><td><pre class="json">${esc(x.datos || '')}</pre></td></tr>`).join('')}</tbody>
       </table></div>
     </div>`;
   enlazarFiltros(vRegistro);
@@ -849,11 +854,11 @@ async function vTiendas() {
       </div>
     </div>
     <div class="tarjeta tabla-wrap">
-      ${tiendas.length ? `<table><thead><tr><th></th><th class="pos">#</th><th>Nombre</th><th>Número</th><th>Grupo</th><th>Coordinador</th><th>Trafiker</th><th title="Otros nombres con los que aparece en los archivos de Drive, separados por coma">Alias en Drive</th>
+      ${tiendas.length ? `<table><thead><tr><th></th><th class="pos">#</th><th>Nombre</th><th>Número</th><th>Producto</th><th>Grupo</th><th>Coordinador</th><th>Trafiker</th><th title="Otros nombres con los que aparece en los archivos de Drive, separados por coma">Alias en Drive</th>
         <th>Activa</th><th>Orden</th><th></th></tr></thead>
         <tbody>${tiendas.map((t) => `<tr class="tienda-fila" draggable="${!filtrando}" data-id="${t.id}">
           <td class="asa">${filtrando ? '' : '⠿'}</td><td class="pos">${t.activa ? todasT.indexOf(t) + 1 : '—'}</td>
-          <td>${inp(t, 'nombre', '', 180)}</td><td>${inp(t, 'codigo', 'número', 110)}</td><td>${inp(t, 'grupo', '', 140)}</td><td>${inp(t, 'coordinador', '', 110)}</td><td>${inp(t, 'trafiker', '', 80)}</td><td>${inp(t, 'alias', 'nombre1, nombre2', 200)}</td>
+          <td>${inp(t, 'nombre', '', 180)}</td><td>${inp(t, 'codigo', 'número', 110)}</td><td>${inp(t, 'producto', 'CAMISETAS…', 110)}</td><td>${inp(t, 'grupo', '', 140)}</td><td>${inp(t, 'coordinador', '', 110)}</td><td>${inp(t, 'trafiker', '', 80)}</td><td>${inp(t, 'alias', 'nombre1, nombre2', 200)}</td>
           <td><input type="checkbox" data-activa ${t.activa ? 'checked' : ''}></td>
           <td>${filtrando ? '' : '<button class="mini" data-mover="-1">▲</button> <button class="mini" data-mover="1">▼</button>'}</td>
           <td><button class="mini peligro" data-borrar>Eliminar</button></td></tr>`).join('')}</tbody></table>`
@@ -879,6 +884,7 @@ async function vTiendas() {
     try {
       if (e.target.matches('[data-activa]')) await api('PUT', `/api/tiendas/${id}`, { activa: e.target.checked });
       else await api('PUT', `/api/tiendas/${id}`, { [e.target.dataset.campo]: e.target.value });
+      if (e.target.dataset.campo === 'producto') productos.set(Number(id), e.target.value || null);
       aviso('Guardado');
       if (e.target.matches('[data-activa]')) vTiendas();
     } catch (err) { aviso(err.message, true); }
@@ -1081,7 +1087,7 @@ async function navegar() {
   const nombre = location.hash.slice(1) || 'bitacora';
   const fn = VISTAS[nombre] || vBitacora;
   document.querySelectorAll('#menu a[href^="#"]').forEach((a) => a.classList.toggle('activo', a.getAttribute('href') === `#${nombre}`));
-  try { if (!estado.cfg) await cargarConfig(); await fn(); } catch (e) { vista.innerHTML = `<div class="tarjeta"><b class="delta-mal">Error:</b> ${esc(e.message)}</div>`; }
+  try { if (!estado.cfg) await cargarConfig(); await cargarProductos(); await fn(); } catch (e) { vista.innerHTML = `<div class="tarjeta"><b class="delta-mal">Error:</b> ${esc(e.message)}</div>`; }
 }
 window.addEventListener('hashchange', navegar);
 sb.auth.onAuthStateChange((evento) => { if (evento === 'SIGNED_OUT') { estado.cfg = null; vLogin(); } });
