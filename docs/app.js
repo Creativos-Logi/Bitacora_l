@@ -630,59 +630,73 @@ const tablaDias = (lista) => (lista.length ? `<table><thead><tr><th>Fecha</th><t
   : '<div class="vacio">Sin datos</div>');
 
 // ------------------------------------------------------------------ 💰 Presupuesto
+// El presupuesto es el de la columna PRESUPUESTO del archivo de Drive (diario, por línea).
+// Se muestra el del día de datos y el acumulado del mes hasta ese día. Sin estimados.
 async function vPresupuesto() {
-  estado.mes ||= hoy().slice(0, 7);
-  const [{ mes, filas: todasFilas }, todasT] = await Promise.all([api('GET', `/api/presupuesto?mes=${estado.mes}`), listaTiendas(false)]);
-  const mapaT = mapaTiendas(todasT);
-  const filas = todasFilas.filter((f) => pasaFiltroId(mapaT, f.tienda_id, f.nombre));
-  const ultimoDato = sumarDias(hoy(), -1);
-  const totalDias = diasDelMes(mes);
-  const transcurridos = mes < ultimoDato.slice(0, 7) ? totalDias : mes > ultimoDato.slice(0, 7) ? 0 : Number(ultimoDato.slice(8, 10));
-  const restantes = totalDias - transcurridos;
-  const tot = { p: 0, g: 0 };
-  const cuerpo = filas.map((f) => {
-    tot.p += f.monto || 0; tot.g += f.gastado;
-    const uso = f.monto ? f.gastado / f.monto : null;
-    const ritmo = transcurridos ? f.gastado / transcurridos : 0;
-    const proyeccion = ritmo * totalDias;
-    const restante = f.monto != null ? f.monto - f.gastado : null;
-    const sugerido = restante != null && restantes > 0 ? Math.max(0, restante) / restantes : null;
-    const ideal = transcurridos / totalDias;
-    let est = '<span class="estado neutro">● Sin presupuesto</span>';
-    if (f.monto) {
-      if (uso > 1) est = '<span class="estado critico">✖ Excedido</span>';
-      else if (proyeccion > f.monto * 1.05) est = '<span class="estado aviso">▲ Va por encima</span>';
-      else if (proyeccion < f.monto * 0.85 && transcurridos > 3) est = '<span class="estado aviso">▼ Va por debajo</span>';
-      else est = '<span class="estado ok">✔ En ritmo</span>';
-    }
-    return `<tr><td><b>${esc(f.nombre)}</b>${etiquetaProductoId(f.tienda_id)}</td>
-      <td class="num"><input class="celda" data-tienda="${f.tienda_id}" value="${f.monto ?? ''}" placeholder="definir"></td>
-      <td class="num">${dinero(f.gastado)}</td>
-      <td><div class="medidor ${uso > 1 ? 'critico' : uso > ideal * 1.05 ? 'aviso' : ''}" title="Usado ${uso == null ? '—' : (uso * 100).toFixed(0) + '%'} · ideal a la fecha ${(ideal * 100).toFixed(0)}%"><div style="width:${Math.min(100, (uso || 0) * 100)}%"></div></div>
-        <span class="pequeño muted">${uso == null ? '' : (uso * 100).toFixed(0) + '% usado'}</span></td>
-      <td class="num">${dinero(restante)}</td><td class="num">${dinero(ritmo)}</td><td class="num">${dinero(sugerido)}</td>
-      <td class="num">${dinero(proyeccion)}</td><td>${est}</td></tr>`;
+  const fechaDatos = sumarDias(estado.dia, -1);
+  const mes = fechaDatos.slice(0, 7);
+  const [{ filas }, todasT] = await Promise.all([api('GET', `/api/metricas?desde=${mes}-01&hasta=${fechaDatos}`), listaTiendas(true)]);
+  const porT = new Map();
+  for (const f of filas) {
+    const x = porT.get(f.tienda_id) || { pm: 0, gm: 0, dia: null };
+    x.pm += f.presupuesto || 0; x.gm += f.gasto || 0;
+    if (f.fecha === fechaDatos) x.dia = f;
+    porT.set(f.tienda_id, x);
+  }
+  const lista = todasT.map((t) => {
+    const x = porT.get(t.id) || { pm: 0, gm: 0, dia: null };
+    const m = x.dia;
+    return { t, m, pm: x.pm, gm: x.gm, oculta: !(m && (m.presupuesto > 0 || m.gasto > 0)), pos: m?.posicion ?? 1e9 };
+  }).filter((x) => pasaFiltro(x.t));
+  lista.sort((a, b) => a.oculta - b.oculta || a.pos - b.pos || a.t.orden - b.t.orden);
+  const nOcultas = lista.filter((x) => x.oculta).length;
+  const visibles = estado.verOcultasPpto ? lista : lista.filter((x) => !x.oculta);
+
+  const tot = visibles.reduce((a, x) => {
+    a.pd += x.m?.presupuesto || 0; a.gd += x.m?.gasto || 0; a.pm += x.pm; a.gm += x.gm; return a;
+  }, { pd: 0, gd: 0, pm: 0, gm: 0 });
+  const claseUso = (u) => (u > 1.05 ? 'critico' : u > 1 ? 'aviso' : '');
+  const uso = (g, p) => {
+    if (!p) return '<span class="muted">—</span>';
+    const u = g / p;
+    return `<div class="medidor ${claseUso(u)}" style="min-width:90px"><div style="width:${Math.min(100, u * 100)}%"></div></div>
+      <span class="pequeño ${u > 1.05 ? 'delta-mal' : 'muted'}">${Math.round(u * 100)}% usado</span>`;
+  };
+  const pctTxt = (g, p) => (p ? `${Math.round(g / p * 100)}% del presupuesto` : '');
+  const cuerpo = visibles.map((x) => {
+    const dif = x.pm ? x.pm - x.gm : null;
+    return `<tr class="${x.oculta ? 'oculta' : ''}"><td><b>${esc(x.t.nombre)}</b>${etiquetaProducto(x.t)}${x.oculta ? ' <span class="estado neutro">sin presupuesto hoy</span>' : ''}
+        ${x.t.grupo || x.t.trafiker ? `<div class="muted pequeño">${esc([x.t.grupo, x.t.trafiker].filter(Boolean).join(' · '))}</div>` : ''}</td>
+      <td class="num">${x.m?.presupuesto ? dinero(x.m.presupuesto) : '<span class="muted">—</span>'}</td>
+      <td class="num">${x.m ? dinero(x.m.gasto) : '<span class="muted">—</span>'}</td>
+      <td>${uso(x.m?.gasto || 0, x.m?.presupuesto)}</td>
+      <td class="num">${x.pm ? dinero(x.pm) : '<span class="muted">—</span>'}</td>
+      <td class="num">${dinero(x.gm)}</td>
+      <td>${uso(x.gm, x.pm)}</td>
+      <td class="num ${dif != null && dif < 0 ? 'delta-mal' : ''}">${dif == null ? '—' : `${dif < 0 ? '−' : ''}${dinero(Math.abs(dif))}`}</td></tr>`;
   }).join('');
+
   vista.innerHTML = `
     <div class="cabecera">
-      <div><h2>Presupuesto</h2><div class="sub">${transcurridos} de ${totalDias} días con datos · ${restantes} días restantes</div></div>
-      <div class="fila">${filtrosTiendas(todasT)}<input type="month" id="mes" value="${mes}"></div>
+      <div><h2>Presupuesto</h2><div class="sub">Presupuesto del archivo de Drive · datos del <b>${fechaLarga(fechaDatos)}</b> y acumulado de ${fechaLarga(`${mes}-01`)} a esa fecha</div></div>
+      <div class="fila">${filtrosTiendas(todasT)}
+        ${nOcultas ? `<button id="ocultas-ppto" title="Tiendas sin presupuesto ni gasto en el archivo de ese día">${estado.verOcultasPpto ? 'Ocultar' : 'Mostrar'} ocultas (${nOcultas})</button>` : ''}
+        ${selectorDia()}</div>
     </div>
     <div class="kpis">
-      <div class="kpi"><div class="etq">Presupuesto del mes</div><div class="valor">${dinero(tot.p)}</div></div>
-      <div class="kpi"><div class="etq">Gastado</div><div class="valor">${dinero(tot.g)}</div><div class="det muted">${tot.p ? (tot.g / tot.p * 100).toFixed(0) + '% del presupuesto' : ''}</div></div>
-      <div class="kpi"><div class="etq">Disponible</div><div class="valor">${dinero(tot.p - tot.g)}</div><div class="det muted">${restantes ? dinero(Math.max(0, tot.p - tot.g) / restantes) + ' por día' : ''}</div></div>
-      <div class="kpi"><div class="etq">Proyección de cierre</div><div class="valor">${dinero(transcurridos ? tot.g / transcurridos * totalDias : 0)}</div></div>
+      <div class="kpi"><div class="etq">Presupuesto del día</div><div class="valor">${dinero(tot.pd)}</div></div>
+      <div class="kpi"><div class="etq">Gastado del día</div><div class="valor">${dinero(tot.gd)}</div><div class="det muted">${pctTxt(tot.gd, tot.pd)}</div></div>
+      <div class="kpi"><div class="etq">Presupuesto del mes (acum.)</div><div class="valor">${dinero(tot.pm)}</div></div>
+      <div class="kpi"><div class="etq">Gastado del mes</div><div class="valor">${dinero(tot.gm)}</div><div class="det muted">${pctTxt(tot.gm, tot.pm)}</div></div>
     </div>
-    <div class="tarjeta tabla-wrap"><table>
-      <thead><tr><th>Tienda</th><th class="num">Presupuesto mes</th><th class="num">Gastado</th><th>Uso</th><th class="num">Restante</th>
-        <th class="num">Ritmo diario</th><th class="num">Diario sugerido</th><th class="num">Proyección</th><th>Estado</th></tr></thead>
-      <tbody>${cuerpo}</tbody></table></div>`;
+    <div class="tarjeta tabla-wrap">${visibles.length ? `<table>
+      <thead><tr><th>Tienda</th><th class="num">Ppto. día</th><th class="num">Gasto día</th><th>Uso día</th>
+        <th class="num" title="Suma de los presupuestos diarios del mes hasta esta fecha">Ppto. mes (acum.)</th><th class="num">Gasto mes</th><th>Uso mes</th>
+        <th class="num" title="Presupuesto acumulado menos gasto acumulado">Diferencia mes</th></tr></thead>
+      <tbody>${cuerpo}</tbody></table>` : '<div class="vacio">Sin tiendas con presupuesto en esta fecha</div>'}</div>`;
+  enlazarDia(vPresupuesto);
   enlazarFiltros(vPresupuesto);
-  vista.querySelector('#mes').addEventListener('change', (e) => { estado.mes = e.target.value; vPresupuesto(); });
-  vista.querySelectorAll('input[data-tienda]').forEach((inp) => inp.addEventListener('change', async () => {
-    try { await api('PUT', '/api/presupuesto', { tienda_id: inp.dataset.tienda, mes, monto: inp.value }); aviso('Presupuesto guardado'); vPresupuesto(); } catch (e) { aviso(e.message, true); }
-  }));
+  vista.querySelector('#ocultas-ppto')?.addEventListener('click', () => { estado.verOcultasPpto = !estado.verOcultasPpto; vPresupuesto(); });
 }
 
 // ------------------------------------------------------------------ ⭐ Importantes (en Supabase, privados por usuario)
