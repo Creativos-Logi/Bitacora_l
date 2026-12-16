@@ -125,6 +125,17 @@ async function funcionDrive(cuerpo) {
   return data;
 }
 
+async function funcionLogigho(cuerpo) {
+  const { data, error } = await sb.functions.invoke('logigho-sync', { body: cuerpo });
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context.json()).error || msg; } catch { /* sin cuerpo */ }
+    if (/Failed to send|not found|404/i.test(msg)) msg = 'La función logigho-sync no está publicada en Supabase todavía.';
+    throw new Error(msg);
+  }
+  return data;
+}
+
 // ---------------------------------------------------------------- rutas
 const rutas = [];
 const ruta = (metodo, patron, fn) => rutas.push({ metodo, re: new RegExp(`^${patron.replace(/:id/g, '(\\d+)')}$`), fn });
@@ -372,6 +383,30 @@ ruta('GET', '/api/drive/archivos', async () => {
   return { ultima: archivos[0] ? horaLocal(archivos[0].procesado_en) : null,
     archivos: archivos.map((a) => ({ ...a, procesado_en: horaLocal(a.procesado_en) })) };
 });
+
+// ---- LogiGho (Día en vivo: solo HOY, separado de metricas_diarias)
+ruta('GET', '/api/logigho/hoy', async () => {
+  const fecha = hoyLocal();
+  const filas = await todas(() =>
+    sb.from('logigho_hoy').select('*, tiendas(nombre, orden, activa)').eq('fecha', fecha).order('id'));
+  const normFila = ({ tiendas, ...r }) => ({
+    ...r,
+    nombre: tiendas?.nombre || r.linea,
+    orden: tiendas?.orden ?? 999999,
+    gasto: num(r.gasto) ?? 0,
+    cpr: num(r.cpr),
+    presupuesto: num(r.presupuesto),
+    valor_ventas: num(r.valor_ventas) ?? 0,
+    actualizado_en_iso: r.actualizado_en,
+    actualizado_en: horaLocal(r.actualizado_en),
+  });
+  const items = filas.map(normFila).sort((a, b) => a.orden - b.orden || a.nombre.localeCompare(b.nombre));
+  const ultima = items.reduce((max, x) => (!max || (x.actualizado_en_iso > max.iso) ? { iso: x.actualizado_en_iso, txt: x.actualizado_en } : max), null);
+  return { fecha, ultima: ultima?.txt || null, filas: items };
+});
+ruta('GET', '/api/logigho/estado', () => funcionLogigho({ accion: 'estado' }));
+ruta('POST', '/api/logigho/conectar', ({ body }) => funcionLogigho({ accion: 'conectar', ...body }));
+ruta('POST', '/api/logigho/sync', () => funcionLogigho({ accion: 'sync' }));
 
 export async function api(metodo, rutaCompleta, cuerpo) {
   const [camino, consulta = ''] = rutaCompleta.split('?');

@@ -268,6 +268,88 @@ async function vBitacora() {
   vista.querySelector('#sync').addEventListener('click', () => sincronizar(d.fecha_datos, vBitacora));
 }
 
+// ------------------------------------------------------------------ ⚡ Día en vivo (LogiGho · solo HOY)
+async function vEnVivo() {
+  const d = await api('GET', '/api/logigho/hoy');
+  const todas = d.filas || [];
+  const filtradas = todas.filter((t) => pasaFiltro(t, `${t.linea || ''} ${t.numero || ''} ${t.bpo || ''}`));
+  const tot = filtradas.reduce((a, r) => {
+    a.g += r.gasto || 0;
+    a.m += r.mensajes || 0;
+    a.can += r.cantadas || 0;
+    a.car += r.cargadas || 0;
+    a.ent += r.entregas || 0;
+    a.dev += r.devoluciones || 0;
+    a.p += r.presupuesto || 0;
+    a.v += r.valor_ventas || 0;
+    return a;
+  }, { g: 0, m: 0, can: 0, car: 0, ent: 0, dev: 0, p: 0, v: 0 });
+  const cprGlobal = cprDe(tot.g, tot.m);
+
+  vista.innerHTML = `
+    <div class="cabecera">
+      <div><h2>⚡ Día en vivo (LogiGho)</h2>
+        <div class="sub">Hoy <b>${fechaLarga(d.fecha)}</b> · datos en tiempo real de LogiGho (no afecta días pasados de Drive)
+          ${d.ultima ? `· última actualización: <b>${esc(d.ultima)}</b>` : ''}</div>
+        <div style="margin-top:6px">${leyendaSemaforo()}</div></div>
+      <div class="fila">${filtrosTiendas(todas)}
+        <button id="sync-logigho" class="primario">⟳ Actualizar hoy</button></div>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><div class="etq">Gasto hoy</div><div class="valor">${dinero(tot.g)}</div><div class="det muted">${filtradas.length} línea(s)</div></div>
+      <div class="kpi"><div class="etq">Mensajes hoy</div><div class="valor">${entero(tot.m)}</div><div class="det muted">Efectividad Hora</div></div>
+      <div class="kpi"><div class="etq">CPR actual</div><div class="valor ${claseCpr(cprGlobal)}">${dinero(cprGlobal)}</div><div class="det muted">${tot.can ? `Costo/cantada ${dinero(tot.g / tot.can)}` : '—'}</div></div>
+      <div class="kpi"><div class="etq">Ventas cantadas</div><div class="valor">${entero(tot.can)}</div><div class="det muted">${tot.m ? `Conv. ${(tot.can / tot.m * 100).toFixed(1)}%` : '—'}</div></div>
+      <div class="kpi"><div class="etq">Ventas cargadas</div><div class="valor">${entero(tot.car)}</div><div class="det muted">${tot.v ? dinero(tot.v, true) : '—'}</div></div>
+    </div>
+    <div class="tarjeta tabla-wrap">
+      ${filtradas.length ? `<table>
+        <thead><tr><th class="pos">#</th><th>Tienda / Línea</th><th class="num">Presupuesto</th><th class="num">Gasto</th>
+          <th class="num">Mensajes</th><th class="num">CPR</th><th>Estado</th>
+          <th class="num">Cantadas</th><th class="num">Cargadas</th><th class="num">Ent. / Dev.</th><th class="num">Valor ventas</th></tr></thead>
+        <tbody>${filtradas.map((r, i) => {
+          const cpr = cprDe(r.gasto, r.mensajes);
+          const est = estadoCpr({ gasto: r.gasto, mensajes: r.mensajes, cpr });
+          const meta = [r.grupo, r.coordinador, r.trafiker, r.bpo].filter(Boolean).join(' · ');
+          return `<tr>
+            <td class="pos">${i + 1}</td>
+            <td><b>${esc(r.nombre)}</b>${etiquetaProducto(r)}${r.numero ? ` <span class="muted pequeño">${esc(r.numero)}</span>` : ''}
+              ${meta ? `<div class="muted pequeño">${esc(meta)}</div>` : ''}</td>
+            <td class="num">${r.presupuesto ? `${dinero(r.presupuesto)}<div class="pequeño ${r.gasto > r.presupuesto * 1.05 ? 'delta-mal' : 'muted'}">${Math.round((r.gasto || 0) / r.presupuesto * 100)}%</div>` : '<span class="muted">—</span>'}</td>
+            <td class="num">${dinero(r.gasto)}</td>
+            <td class="num">${entero(r.mensajes)}</td>
+            <td class="num ${claseCpr(cpr)}"><b>${dinero(cpr)}</b></td>
+            <td><span class="estado ${est.clase}">${est.texto}</span></td>
+            <td class="num">${entero(r.cantadas)}</td>
+            <td class="num">${entero(r.cargadas)}</td>
+            <td class="num muted">${entero(r.entregas)} / ${entero(r.devoluciones)}</td>
+            <td class="num">${r.valor_ventas ? dinero(r.valor_ventas) : '—'}</td>
+          </tr>`;
+        }).join('')}</tbody>
+        <tfoot><tr><td></td><td>Total (${filtradas.length})</td><td class="num">${tot.p ? dinero(tot.p) : ''}</td>
+          <td class="num">${dinero(tot.g)}</td><td class="num">${entero(tot.m)}</td><td class="num">${dinero(cprGlobal)}</td><td></td>
+          <td class="num">${entero(tot.can)}</td><td class="num">${entero(tot.car)}</td>
+          <td class="num muted">${entero(tot.ent)} / ${entero(tot.dev)}</td><td class="num">${tot.v ? dinero(tot.v) : '—'}</td></tr></tfoot>
+      </table>` : `<div class="vacio">No hay datos de hoy sincronizados desde LogiGho todavía.<br><br>
+        Configura tu token o usuario en <a href="#integraciones">⚙️ Configuración</a> y pulsa <b>⟳ Actualizar hoy</b>.</div>`}
+    </div>`;
+
+  enlazarFiltros(vEnVivo);
+  vista.querySelector('#sync-logigho').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    aviso('Consultando LogiGho para hoy…');
+    try {
+      const r = await api('POST', '/api/logigho/sync');
+      aviso(`LogiGho actualizado: ${r.lineas} línea(s) de hoy`);
+      await vEnVivo();
+    } catch (err) {
+      aviso(err.message, true);
+      btn.disabled = false;
+    }
+  });
+}
+
 async function sincronizar(fecha, despues) {
   aviso(`Sincronizando ${fechaLarga(fecha)}…`);
   try {
@@ -943,7 +1025,10 @@ async function vTiendas() {
 async function vIntegraciones() {
   const cfg = await api('GET', '/api/config');
   estado.cfg = cfg;
-  const { archivos, ultima } = await api('GET', '/api/drive/archivos');
+  const [{ archivos, ultima }, logighoEst] = await Promise.all([
+    api('GET', '/api/drive/archivos'),
+    api('GET', '/api/logigho/estado').catch((e) => ({ error: e.message })),
+  ]);
   const campo = (k, etq, ph = '', tipo = 'text') => `<label class="campo">${etq}<input type="${tipo}" name="${k}" value="${esc(cfg[k] || '')}" placeholder="${esc(ph)}" autocomplete="off"></label>`;
   vista.innerHTML = `
     <div class="cabecera"><div><h2>Configuración</h2><div class="sub">Semáforo de CPR y lectura de la carpeta de Google Drive.</div></div></div>
@@ -1014,6 +1099,50 @@ async function vIntegraciones() {
           <td><span class="estado ${{ ok: 'ok', error: 'critico' }[a.estado] || 'neutro'}">${{ ok: '✔ OK', error: '✖ Error' }[a.estado] || '● Ignorado'}</span></td>
           <td class="num">${a.filas}</td><td class="pequeño" style="white-space:normal">${esc(a.detalle || '')}</td><td class="muted pequeño">${esc(a.procesado_en)}</td></tr>`).join('')}</tbody></table>`
       : '<div class="vacio">Aún no se ha leído ningún archivo</div>'}</div>
+    </div>
+
+    <div class="tarjeta" style="margin-top:16px">
+      <div class="fila">
+        <h3 style="margin:0">⚡ LogiGho (JWT para Día en vivo)</h3>
+        <span class="espacio"></span>
+        ${logighoEst.error ? `<span class="estado neutro">● Función sin desplegar</span>`
+          : logighoEst.auth_blocked ? `<span class="estado critico">✖ Bloqueado (${esc(logighoEst.auth_error || 'Auth')})</span>`
+          : logighoEst.conectado ? `<span class="estado ok">✔ Conectado${logighoEst.minutos_restantes != null ? ` · JWT ${logighoEst.minutos_restantes > 0 ? `${logighoEst.minutos_restantes} min` : 'expirado'}` : ''}</span>`
+          : `<span class="estado neutro">● Pendiente</span>`}
+      </div>
+      <p class="muted pequeño" style="margin-top:6px">Trae las métricas de <b>hoy</b> en tiempo real a la pestaña <b>⚡ Día en vivo</b>. Los días pasados siguen viniendo de Google Drive.
+        ${logighoEst.last_sync ? ` Última lectura: <b>${esc(new Date(logighoEst.last_sync).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' }))}</b>.` : ''}</p>
+      ${logighoEst.error ? `<p class="delta-mal pequeño">${esc(logighoEst.error)}</p>` : ''}
+      <form id="form-logigho" style="margin-top:12px">
+        <div class="formulario">
+          <label class="campo">Usuario LogiGho (correo, para renovación automática)
+            <input type="text" name="username" value="${esc(logighoEst.username || '')}" placeholder="usuario@correo.com" autocomplete="off"></label>
+          <label class="campo">Contraseña LogiGho (opcional si solo usas JWT)
+            <input type="password" name="password" placeholder="${logighoEst.usuario_configurado ? '•••••••• (guardada; dejar vacío para mantener)' : 'Contraseña de Cognito'}" autocomplete="new-password"></label>
+          <label class="campo">JWT (IdToken, opcional si pones usuario y contraseña)
+            <input type="text" name="token" placeholder="${logighoEst.token_configurado ? '•••••••• (JWT guardado; pegar solo para reemplazar)' : 'eyJraWQiOi...'}" autocomplete="off"></label>
+          <label class="campo">Refresh Token (opcional)
+            <input type="text" name="refresh_token" placeholder="${logighoEst.refresh_configurado ? '•••••••• (guardado)' : 'eyJjdHkiOi...'}" autocomplete="off"></label>
+          <label class="campo">Sincronización automática (cada 30 min)
+            <select name="logigho_auto">
+              <option value="1" ${String(cfg.logigho_auto ?? '1') === '1' ? 'selected' : ''}>Sí, automática</option>
+              <option value="0" ${String(cfg.logigho_auto) === '0' ? 'selected' : ''}>No (solo manual)</option>
+            </select></label>
+        </div>
+        <div class="fila" style="margin-top:12px">
+          <button class="primario">Guardar y conectar</button>
+          <button type="button" id="probar-logigho">⟳ Sincronizar hoy ahora</button>
+        </div>
+      </form>
+      <div id="res-logigho" style="margin-top:10px"></div>
+      <details style="margin-top:10px"><summary>¿Cómo conectar LogiGho? (paso a paso)</summary>
+        <ol class="pequeño" style="line-height:1.7">
+          <li>En Supabase → <b>SQL Editor</b>, ejecuta <code>supabase/migraciones/007_logigho.sql</code> (una sola vez).</li>
+          <li>En Supabase → <b>Edge Functions</b>, crea y despliega la función <b><code>logigho-sync</code></b> con el código de <code>supabase/functions/logigho-sync/index.ts</code> y <b>desactiva "Verify JWT"</b> en sus ajustes.</li>
+          <li><b>Opción recomendada (renovación automática):</b> escribe aquí tu <b>Usuario</b> y <b>Contraseña</b> de LogiGho y pulsa <b>Guardar y conectar</b>. Supabase guardará el secreto en el esquema privado y renovará el JWT en AWS Cognito automáticamente cada vez que venza.</li>
+          <li><b>Opción manual (solo JWT):</b> entra a <code>logigho.com</code>, abre DevTools (F12 → Red/Network), haz clic en cualquier reporte, busca una petición a <code>7elgyten88...</code>, copia la cabecera <code>Token</code> y pégala en el campo <b>JWT (IdToken)</b> (dura ~1 hora si no pones usuario/contraseña).</li>
+        </ol>
+      </details>
     </div>`;
 
   vista.querySelector('#cfg').addEventListener('submit', async (e) => {
@@ -1061,12 +1190,42 @@ async function vIntegraciones() {
   };
   vista.querySelector('#leer').addEventListener('click', () => leer(false));
   vista.querySelector('#releer').addEventListener('click', () => confirm('¿Volver a leer TODOS los archivos? Se sobrescriben los datos de esos días.') && leer(true));
+
+  const outLogi = vista.querySelector('#res-logigho');
+  vista.querySelector('#form-logigho').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const datos = Object.fromEntries(new FormData(e.target));
+    const auto = datos.logigho_auto;
+    delete datos.logigho_auto;
+    outLogi.innerHTML = '<div class="muted">Conectando con LogiGho / Cognito…</div>';
+    try {
+      await api('PUT', '/api/config', { logigho_auto: auto });
+      const r = await api('POST', '/api/logigho/conectar', { ...datos, sincronizar: true });
+      aviso(`LogiGho conectado${r.sync ? ` · ${r.sync.lineas} línea(s) de hoy` : ''}`);
+      await vIntegraciones();
+    } catch (err) {
+      outLogi.innerHTML = `<p class="delta-mal pequeño">✖ ${esc(err.message)}</p>`;
+      aviso(err.message, true);
+    }
+  });
+  vista.querySelector('#probar-logigho').addEventListener('click', async () => {
+    outLogi.innerHTML = '<div class="muted">Sincronizando métricas de hoy desde LogiGho…</div>';
+    try {
+      const r = await api('POST', '/api/logigho/sync');
+      aviso(`LogiGho: ${r.lineas} línea(s) de hoy`);
+      await vIntegraciones();
+      vista.querySelector('#res-logigho').innerHTML = `<p class="pequeño"><span class="estado ok">✔ OK</span> ${r.lineas} línea(s) cargadas para hoy (${esc(r.fecha)}).</p>`;
+    } catch (err) {
+      outLogi.innerHTML = `<p class="delta-mal pequeño">✖ ${esc(err.message)}</p>`;
+    }
+  });
+
   estado.tiendasCache = await listaTiendas(false);
 }
 
 // ------------------------------------------------------------------ enrutador
 const VISTAS = {
-  bitacora: vBitacora, prioridad: vPrioridad, importantes: vImportantes,
+  bitacora: vBitacora, envivo: vEnVivo, prioridad: vPrioridad, importantes: vImportantes,
   cpr: () => vHistorico('cpr'), mensajes: () => vHistorico('mensajes'),
   cambios: vCambios, estadisticas: vEstadisticas, presupuesto: vPresupuesto,
   registro: vRegistro, tiendas: vTiendas, integraciones: vIntegraciones,
