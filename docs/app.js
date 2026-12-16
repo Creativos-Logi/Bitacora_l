@@ -338,15 +338,28 @@ async function vEnVivo() {
   vista.querySelector('#sync-logigho').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
-    aviso('Consultando LogiGho para hoy…');
+    aviso('Actualizando LogiGho y Pancake para hoy…');
+    const msgs = [];
+    let huboOk = false;
     try {
-      const r = await api('POST', '/api/logigho/sync');
-      aviso(`LogiGho actualizado: ${r.lineas} línea(s) de hoy`);
-      await vEnVivo();
+      const rLogi = await api('POST', '/api/logigho/sync');
+      msgs.push(`LogiGho: ${rLogi.lineas} línea(s)`);
+      huboOk = true;
     } catch (err) {
-      aviso(err.message, true);
-      btn.disabled = false;
+      msgs.push(`LogiGho: ${err.message}`);
     }
+    try {
+      const rPan = await api('POST', '/api/pancake/sync');
+      msgs.push(`Pancake: ${rPan.actualizadas + rPan.creadas} con gasto`);
+      huboOk = true;
+    } catch (err) {
+      if (!/No hay token de Pancake|no está publicada/i.test(err.message)) {
+        msgs.push(`Pancake: ${err.message}`);
+      }
+    }
+    aviso(msgs.join(' · '), !huboOk);
+    if (huboOk) await vEnVivo();
+    else btn.disabled = false;
   });
 }
 
@@ -1025,9 +1038,10 @@ async function vTiendas() {
 async function vIntegraciones() {
   const cfg = await api('GET', '/api/config');
   estado.cfg = cfg;
-  const [{ archivos, ultima }, logighoEst] = await Promise.all([
+  const [{ archivos, ultima }, logighoEst, pancakeEst] = await Promise.all([
     api('GET', '/api/drive/archivos'),
     api('GET', '/api/logigho/estado').catch((e) => ({ error: e.message })),
+    api('GET', '/api/pancake/estado').catch((e) => ({ error: e.message })),
   ]);
   const campo = (k, etq, ph = '', tipo = 'text') => `<label class="campo">${etq}<input type="${tipo}" name="${k}" value="${esc(cfg[k] || '')}" placeholder="${esc(ph)}" autocomplete="off"></label>`;
   vista.innerHTML = `
@@ -1143,6 +1157,44 @@ async function vIntegraciones() {
           <li><b>Opción manual (solo JWT):</b> entra a <code>logigho.com</code>, abre DevTools (F12 → Red/Network), haz clic en cualquier reporte, busca una petición a <code>7elgyten88...</code>, copia la cabecera <code>Token</code> y pégala en el campo <b>JWT (IdToken)</b> (dura ~1 hora si no pones usuario/contraseña).</li>
         </ol>
       </details>
+    </div>
+
+    <div class="tarjeta" style="margin-top:16px">
+      <div class="fila">
+        <h3 style="margin:0">🥞 Pancake (Gasto de hoy por número)</h3>
+        <span class="espacio"></span>
+        ${pancakeEst.error ? `<span class="estado neutro">● Función sin desplegar</span>`
+          : pancakeEst.conectado ? `<span class="estado ok">✔ Conectado · ${pancakeEst.tokens_count} token(s) · ${pancakeEst.pages_count || 0} línea(s)</span>`
+          : `<span class="estado neutro">● Pendiente</span>`}
+      </div>
+      <p class="muted pequeño" style="margin-top:6px">Lee el <b>gasto de hoy</b> desde Pancake y lo cruza automáticamente por <b>número de teléfono (últimos 10 dígitos)</b> en <b>⚡ Día en vivo</b>.
+        ${pancakeEst.last_sync ? ` Última lectura: <b>${esc(new Date(pancakeEst.last_sync).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' }))}</b>.` : ''}</p>
+      ${pancakeEst.error ? `<p class="delta-mal pequeño">${esc(pancakeEst.error)}</p>` : ''}
+      <form id="form-pancake" style="margin-top:12px">
+        <div class="formulario">
+          <label class="campo" style="grid-column:1/-1">User Access Token(s) de Pancake (uno por línea si tienes varias cuentas)
+            <textarea name="tokens" rows="2" placeholder="${pancakeEst.conectado ? `Guardado(s): ${(pancakeEst.tokens_resumen || []).join(', ')} (pegar solo para reemplazar)` : 'Pega aquí el access_token de Pancake...'}"></textarea></label>
+          <label class="campo">Tasa USD → COP (solo si alguna cuenta está en USD)
+            <input type="number" name="pancake_tasa_usd" value="${esc(cfg.pancake_tasa_usd || '4100')}" min="1" step="1"></label>
+          <label class="campo">Sincronización automática (cada 30 min)
+            <select name="pancake_auto">
+              <option value="1" ${String(cfg.pancake_auto ?? '1') === '1' ? 'selected' : ''}>Sí, automática</option>
+              <option value="0" ${String(cfg.pancake_auto) === '0' ? 'selected' : ''}>No (solo manual)</option>
+            </select></label>
+        </div>
+        <div class="fila" style="margin-top:12px">
+          <button class="primario">Guardar y probar</button>
+          <button type="button" id="probar-pancake">⟳ Sincronizar gasto de hoy</button>
+        </div>
+      </form>
+      <div id="res-pancake" style="margin-top:10px"></div>
+      <details style="margin-top:10px"><summary>¿Cómo conectar Pancake? (paso a paso)</summary>
+        <ol class="pequeño" style="line-height:1.7">
+          <li>En Supabase → <b>SQL Editor</b>, ejecuta <code>supabase/migraciones/008_pancake.sql</code> (una sola vez).</li>
+          <li>En Supabase → <b>Edge Functions</b>, despliega <b><code>pancake-sync</code></b> con el código de <code>supabase/functions/pancake-sync/index.ts</code> y <b>desactiva "Verify JWT"</b>.</li>
+          <li>En <code>pages.fm</code>, abre DevTools (F12 → Red/Network o Application → LocalStorage) y copia tu <code>access_token</code> (dura ~90 días si no cierras sesión). Pégalo arriba y pulsa <b>Guardar y probar</b>.</li>
+        </ol>
+      </details>
     </div>`;
 
   vista.querySelector('#cfg').addEventListener('submit', async (e) => {
@@ -1217,6 +1269,33 @@ async function vIntegraciones() {
       vista.querySelector('#res-logigho').innerHTML = `<p class="pequeño"><span class="estado ok">✔ OK</span> ${r.lineas} línea(s) cargadas para hoy (${esc(r.fecha)}).</p>`;
     } catch (err) {
       outLogi.innerHTML = `<p class="delta-mal pequeño">✖ ${esc(err.message)}</p>`;
+    }
+  });
+
+  const outPan = vista.querySelector('#res-pancake');
+  vista.querySelector('#form-pancake').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const datos = Object.fromEntries(new FormData(e.target));
+    outPan.innerHTML = '<div class="muted">Conectando con Pancake y leyendo líneas…</div>';
+    try {
+      await api('PUT', '/api/config', { pancake_auto: datos.pancake_auto, pancake_tasa_usd: datos.pancake_tasa_usd });
+      const r = await api('POST', '/api/pancake/conectar', { tokens: datos.tokens, sincronizar: true });
+      aviso(`Pancake conectado: ${r.paginas} línea(s) detectadas`);
+      await vIntegraciones();
+    } catch (err) {
+      outPan.innerHTML = `<p class="delta-mal pequeño">✖ ${esc(err.message)}</p>`;
+      aviso(err.message, true);
+    }
+  });
+  vista.querySelector('#probar-pancake').addEventListener('click', async () => {
+    outPan.innerHTML = '<div class="muted">Leyendo gasto de hoy en Pancake…</div>';
+    try {
+      const r = await api('POST', '/api/pancake/sync');
+      aviso(`Pancake: ${r.actualizadas + r.creadas} línea(s) actualizadas`);
+      await vIntegraciones();
+      vista.querySelector('#res-pancake').innerHTML = `<p class="pequeño"><span class="estado ok">✔ OK</span> ${r.paginas} página(s) leídas · ${r.actualizadas} emparejadas por número · ${r.creadas} nuevas de hoy.</p>`;
+    } catch (err) {
+      outPan.innerHTML = `<p class="delta-mal pequeño">✖ ${esc(err.message)}</p>`;
     }
   });
 

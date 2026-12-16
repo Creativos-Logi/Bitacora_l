@@ -136,6 +136,17 @@ async function funcionLogigho(cuerpo) {
   return data;
 }
 
+async function funcionPancake(cuerpo) {
+  const { data, error } = await sb.functions.invoke('pancake-sync', { body: cuerpo });
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context.json()).error || msg; } catch { /* sin cuerpo */ }
+    if (/Failed to send|not found|404/i.test(msg)) msg = 'La función pancake-sync no está publicada en Supabase todavía.';
+    throw new Error(msg);
+  }
+  return data;
+}
+
 // ---------------------------------------------------------------- rutas
 const rutas = [];
 const ruta = (metodo, patron, fn) => rutas.push({ metodo, re: new RegExp(`^${patron.replace(/:id/g, '(\\d+)')}$`), fn });
@@ -407,6 +418,11 @@ ruta('GET', '/api/logigho/hoy', async () => {
 ruta('GET', '/api/logigho/estado', () => funcionLogigho({ accion: 'estado' }));
 ruta('POST', '/api/logigho/conectar', ({ body }) => funcionLogigho({ accion: 'conectar', ...body }));
 ruta('POST', '/api/logigho/sync', () => funcionLogigho({ accion: 'sync' }));
+
+// ---- Pancake (Gasto de hoy por número para Día en vivo)
+ruta('GET', '/api/pancake/estado', () => funcionPancake({ accion: 'estado' }));
+ruta('POST', '/api/pancake/conectar', ({ body }) => funcionPancake({ accion: 'conectar', ...body }));
+ruta('POST', '/api/pancake/sync', () => funcionPancake({ accion: 'sync' }));
 
 export async function api(metodo, rutaCompleta, cuerpo) {
   const [camino, consulta = ''] = rutaCompleta.split('?');
