@@ -453,35 +453,52 @@ async function sincronizarHoy(permitirBloqueo = false) {
 
   // Enriquecer días pasados en metricas_diarias SOLO con ventas de LogiGho (sin tocar gasto/mensajes de Drive)
   const porTiendaFecha = new Map<string, { tienda_id: number; fecha: string; cantadas: number; cargadas: number; entregas: number; devoluciones: number; pendientes: number; valor_ventas: number }>();
-  for (const [hk, h] of histTraf.entries()) {
-    const num = h.numero ? String(h.numero) : '';
-    const tiendaId = (num && porNumero.get(num)) || porNombre.get(clave(h.linea)) || null;
+  const todasClavesHist = new Set<string>([...histTraf.keys(), ...histHora.keys()]);
+  for (const hk of todasClavesHist) {
+    const sep = hk.indexOf('|');
+    const fecha = hk.slice(0, sep);
+    const key = hk.slice(sep + 1);
+    const h = histTraf.get(hk);
+    const num = h?.numero ? String(h.numero) : (/^\d{10}$/.test(key) ? key : '');
+    const lineaTxt = h?.linea ? String(h.linea) : key;
+    const tiendaId = (num && porNumero.get(num)) || porNombre.get(clave(lineaTxt)) || null;
     if (!tiendaId) continue;
-    const k = `${tiendaId}|${h.fecha}`;
+    const k = `${tiendaId}|${fecha}`;
     const cur = porTiendaFecha.get(k) || {
-      tienda_id: tiendaId, fecha: String(h.fecha),
+      tienda_id: tiendaId, fecha,
       cantadas: 0, cargadas: 0, entregas: 0, devoluciones: 0, pendientes: 0, valor_ventas: 0,
     };
     const cantHora = histHora.get(hk) || 0;
-    cur.cantadas += Math.max(Number(h.cantadas || 0), cantHora);
-    cur.cargadas += Number(h.cargadas || 0);
-    cur.entregas += Number(h.entregas || 0);
-    cur.devoluciones += Number(h.devoluciones || 0);
-    cur.pendientes += Number(h.pendientes || 0);
-    cur.valor_ventas += Number(h.valor_ventas || 0);
+    cur.cantadas += Math.max(Number(h?.cantadas || 0), cantHora);
+    cur.cargadas += Number(h?.cargadas || 0);
+    cur.entregas += Number(h?.entregas || 0);
+    cur.devoluciones += Number(h?.devoluciones || 0);
+    cur.pendientes += Number(h?.pendientes || 0);
+    cur.valor_ventas += Number(h?.valor_ventas || 0);
     porTiendaFecha.set(k, cur);
   }
 
   let histActualizadas = 0;
-  const fechasHist = [...new Set([...porTiendaFecha.values()].map((x) => x.fecha))];
+  const fechasHist = [...new Set([...porTiendaFecha.values()].map((x) => x.fecha))].sort();
   if (fechasHist.length) {
-    const { data: existentes } = await db
-      .from('metricas_diarias')
-      .select('id, tienda_id, fecha, ventas, monto_ventas, cantadas, cargadas, entregas, devoluciones, pendientes')
-      .in('fecha', fechasHist);
+    const existentes: Array<Record<string, unknown>> = [];
+    for (let desde = 0; ; desde += 1000) {
+      const { data: lote, error: errSel } = await db
+        .from('metricas_diarias')
+        .select('id, tienda_id, fecha, ventas, monto_ventas, cantadas, cargadas, entregas, devoluciones, pendientes')
+        .gte('fecha', fechasHist[0])
+        .lte('fecha', fechasHist[fechasHist.length - 1])
+        .order('fecha', { ascending: false })
+        .order('id')
+        .range(desde, desde + 999);
+      if (errSel) throw new Error(errSel.message);
+      if (!lote?.length) break;
+      existentes.push(...lote);
+      if (lote.length < 1000) break;
+    }
 
     const cambios: Array<Promise<unknown>> = [];
-    for (const row of existentes || []) {
+    for (const row of existentes) {
       const l = porTiendaFecha.get(`${row.tienda_id}|${row.fecha}`);
       if (!l) continue;
       const cantadas = Math.round(l.cantadas);
