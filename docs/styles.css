@@ -213,3 +213,17 @@ details > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
 body.sin-sesion .app { grid-template-columns: 1fr; }
 body.sin-sesion .menu { display: none; }
 .login { max-width: 380px; margin: 12vh auto 0; padding: 28px; }
+
+/* Pantalla de carga (Día en vivo) */
+.carga-inicial { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 60px 20px; color: var(--tinta-2); }
+.carga-overlay { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.35); backdrop-filter: blur(2px); }
+.carga-caja { width: 100%; max-width: 420px; background: var(--superficie); border: 1px solid var(--borde); border-radius: var(--radio); padding: 22px 24px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22); }
+.carga-cab { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.spinner { width: 22px; height: 22px; flex: 0 0 22px; border: 3px solid var(--borde); border-top-color: var(--acento); border-radius: 50%; animation: girar .8s linear infinite; }
+.spinner.grande { width: 32px; height: 32px; flex: 0 0 32px; }
+@keyframes girar { to { transform: rotate(360deg); } }
+.carga-pasos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.carga-pasos li { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; background: var(--superficie-2); color: var(--tinta-2); }
+.carga-pasos li.activo { color: var(--tinta); font-weight: 600; outline: 1px solid var(--acento-suave); }
+.carga-pasos li.ok { background: var(--ok-suave); color: var(--ok-texto); }
+.carga-pasos li.error { background: var(--critico-suave); color: var(--critico); }

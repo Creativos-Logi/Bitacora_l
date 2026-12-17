@@ -270,6 +270,7 @@ async function vBitacora() {
 
 // ------------------------------------------------------------------ ⚡ Día en vivo (LogiGho · solo HOY)
 async function vEnVivo() {
+  vista.innerHTML = '<div class="tarjeta carga-inicial"><div class="spinner grande"></div><div>Cargando datos de hoy…</div></div>';
   const d = await api('GET', '/api/logigho/hoy');
   const todas = d.filas || [];
   const filtradas = todas.filter((t) => pasaFiltro(t, `${t.linea || ''} ${t.numero || ''} ${t.bpo || ''}`));
@@ -337,29 +338,76 @@ async function vEnVivo() {
   enlazarFiltros(vEnVivo);
   vista.querySelector('#sync-logigho').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
+    const txtOriginal = btn.textContent;
     btn.disabled = true;
-    aviso('Actualizando LogiGho y Pancake para hoy…');
+    btn.textContent = 'Actualizando…';
+
+    const overlay = document.createElement('div');
+    overlay.className = 'carga-overlay';
+    overlay.innerHTML = `<div class="carga-caja">
+      <div class="carga-cab"><div class="spinner"></div><div><b>Actualizando Día en vivo</b><div class="muted pequeño">Esto puede tardar unos segundos…</div></div></div>
+      <ul class="carga-pasos">
+        <li data-paso="logigho" class="activo">⏳ Consultando LogiGho (mensajes y ventas)…</li>
+        <li data-paso="pancake">⏸️ Esperando Pancake (gasto de hoy por número)…</li>
+        <li data-paso="tabla">⏸️ Esperando recarga del tablero…</li>
+      </ul>
+    </div>`;
+    document.body.append(overlay);
+
+    const paso = (nombre, clase, texto) => {
+      const el = overlay.querySelector(`[data-paso="${nombre}"]`);
+      if (!el) return;
+      el.className = clase;
+      el.textContent = texto;
+    };
+
     const msgs = [];
     let huboOk = false;
     try {
-      const rLogi = await api('POST', '/api/logigho/sync');
-      msgs.push(`LogiGho: ${rLogi.lineas} línea(s)`);
-      huboOk = true;
-    } catch (err) {
-      msgs.push(`LogiGho: ${err.message}`);
-    }
-    try {
-      const rPan = await api('POST', '/api/pancake/sync');
-      msgs.push(`Pancake: ${rPan.actualizadas + rPan.creadas} con gasto`);
-      huboOk = true;
-    } catch (err) {
-      if (!/No hay token de Pancake|no está publicada/i.test(err.message)) {
-        msgs.push(`Pancake: ${err.message}`);
+      try {
+        const rLogi = await api('POST', '/api/logigho/sync');
+        const t = `LogiGho: ${rLogi.lineas} línea(s)`;
+        msgs.push(t);
+        paso('logigho', 'ok', `✔ ${t}`);
+        huboOk = true;
+      } catch (err) {
+        msgs.push(`LogiGho: ${err.message}`);
+        paso('logigho', 'error', `✖ LogiGho: ${err.message}`);
+      }
+
+      paso('pancake', 'activo', '⏳ Consultando Pancake (gasto de hoy por número)…');
+      try {
+        const rPan = await api('POST', '/api/pancake/sync');
+        const t = `Pancake: ${rPan.actualizadas + rPan.creadas} con gasto`;
+        msgs.push(t);
+        paso('pancake', 'ok', `✔ ${t}`);
+        huboOk = true;
+      } catch (err) {
+        if (/No hay token de Pancake|no está publicada/i.test(err.message)) {
+          paso('pancake', '', '● Pancake: sin configurar');
+        } else {
+          msgs.push(`Pancake: ${err.message}`);
+          paso('pancake', 'error', `✖ Pancake: ${err.message}`);
+        }
+      }
+
+      if (huboOk) {
+        paso('tabla', 'activo', '⏳ Actualizando tabla de hoy…');
+        await vEnVivo();
+        paso('tabla', 'ok', '✔ ¡Tablero actualizado!');
+        await new Promise((r) => setTimeout(r, 350));
+      } else {
+        paso('tabla', 'error', '✖ No se pudo actualizar el tablero');
+        await new Promise((r) => setTimeout(r, 700));
+      }
+      aviso(msgs.join(' · '), !huboOk);
+    } finally {
+      overlay.remove();
+      if (!huboOk) {
+        btn.disabled = false;
+        btn.textContent = txtOriginal;
       }
     }
-    aviso(msgs.join(' · '), !huboOk);
-    if (huboOk) await vEnVivo();
-    else btn.disabled = false;
   });
 }
 
