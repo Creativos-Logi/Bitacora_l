@@ -70,6 +70,7 @@ export function modal(html, { eliminar = false } = {}) {
 
 export const TIPOS_NOTA = {
   campana_nueva: 'Campaña nueva',
+  conjunto_nuevo: 'Conjunto nuevo',
   modificacion: 'Modificación',
   presupuesto: 'Cambio de presupuesto',
   pausa: 'Pausa / apagado',
@@ -80,6 +81,6 @@ export const TIPOS_NOTA = {
   otro: 'Otro',
 };
 export const ICONOS_NOTA = {
-  campana_nueva: '🆕', modificacion: '✏️', presupuesto: '💰', pausa: '⏸️',
+  campana_nueva: '🆕', conjunto_nuevo: '🧩', modificacion: '✏️', presupuesto: '💰', pausa: '⏸️',
   activacion: '▶️', creativo: '🎨', publico: '🎯', monitoreo: '⚠️', otro: '📝',
 };
