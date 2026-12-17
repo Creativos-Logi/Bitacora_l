@@ -102,20 +102,20 @@ export function grafico(contenedor, datos, { tipo = 'barras', formato = String, 
 }
 
 /**
- * Tendencia por regresión lineal: % de cambio a lo largo del periodo respecto al promedio.
+ * Tendencia reciente: % de cambio de los últimos 2 días con dato frente a los 5 anteriores.
+ * (Si hay entre 3 y 5 datos, compara el último día contra los anteriores.)
  */
 export function tendencia(valores) {
-  const pts = valores.map((v, i) => [i, v]).filter(([, v]) => v != null && Number.isFinite(v));
-  if (pts.length < 3) return null;
-  const n = pts.length;
-  const mx = pts.reduce((s, [x]) => s + x, 0) / n;
-  const my = pts.reduce((s, [, v]) => s + v, 0) / n;
-  let num = 0, den = 0;
-  for (const [x, v] of pts) { num += (x - mx) * (v - my); den += (x - mx) ** 2; }
-  if (!den || !my) return null;
-  const pendiente = num / den;
-  const rango = pts[n - 1][0] - pts[0][0];
-  return (pendiente * rango) / my * 100;
+  const vals = valores.filter((v) => v != null && Number.isFinite(v));
+  const n = vals.length;
+  if (n < 3) return null;
+  const k = n >= 6 ? 2 : 1;
+  const recientes = vals.slice(-k);
+  const previos = vals.slice(Math.max(0, n - k - 5), n - k);
+  const prom = (arr) => arr.reduce((s, v) => s + v, 0) / arr.length;
+  const pPrev = prom(previos);
+  if (!pPrev) return null;
+  return (prom(recientes) / pPrev - 1) * 100;
 }
 
 /**
@@ -124,10 +124,11 @@ export function tendencia(valores) {
 export function etiquetaTendencia(pct, subirMalo = true, umbral = 5) {
   if (pct == null) return '<span class="estado neutro">● Sin datos</span>';
   const t = `${pct > 0 ? '+' : ''}${pct.toFixed(0)}%`;
-  if (Math.abs(pct) < umbral) return `<span class="estado neutro" title="Cambio estimado en el periodo">● Estable ${t}</span>`;
+  const tip = 'Últimos 2 días vs 5 días anteriores';
+  if (Math.abs(pct) < umbral) return `<span class="estado neutro" title="${tip}">● Estable ${t}</span>`;
   const sube = pct > 0;
   const malo = sube === subirMalo;
-  return `<span class="estado ${malo ? 'critico' : 'ok'}" title="Cambio estimado en el periodo">${sube ? '▲ Sube' : '▼ Baja'} ${t}</span>`;
+  return `<span class="estado ${malo ? 'critico' : 'ok'}" title="${tip}">${sube ? '▲ Sube' : '▼ Baja'} ${t}</span>`;
 }
 
 /**
