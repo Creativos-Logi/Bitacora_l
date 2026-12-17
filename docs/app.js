@@ -217,7 +217,7 @@ async function vBitacora() {
       <td><span class="estado ${est.clase}">${est.texto}</span></td>
       <td class="num ${delta > 0 ? 'delta-mal' : delta < 0 ? 'delta-bien' : ''}">${delta == null ? '—' : `${delta > 0 ? '▲' : '▼'} ${pct(delta)}`}</td>
       <td class="num muted">${dinero(t.cpr_prom7)}</td>
-      <td class="num">${celda('ventas', m.ventas)}</td>
+      <td class="num">${celda('ventas', m.ventas)}${m.cantadas != null || m.cargadas != null ? `<div class="muted pequeño">cant: ${entero(m.cantadas ?? 0)} · carg: ${entero(m.cargadas ?? 0)}</div>` : ''}</td>
       <td class="num">${m.ventas > 0 ? dinero(m.gasto / m.ventas) : '—'}</td>
       <td class="notas-celda"><button class="mini" data-nota="${t.id}">+ Nota</button>
         ${t.notas.length ? notasHtml(t.notas) : ''}</td>
@@ -290,7 +290,7 @@ async function vEnVivo() {
   vista.innerHTML = `
     <div class="cabecera">
       <div><h2>⚡ Día en vivo (LogiGho)</h2>
-        <div class="sub">Hoy <b>${fechaLarga(d.fecha)}</b> · datos en tiempo real de LogiGho (no afecta días pasados de Drive)
+        <div class="sub">Hoy <b>${fechaLarga(d.fecha)}</b> · mensajes y gasto de Pancake · ventas de LogiGho (no afecta gasto/mensajes de Drive)
           ${d.ultima ? `· última actualización: <b>${esc(d.ultima)}</b>` : ''}</div>
         <div style="margin-top:6px">${leyendaSemaforo()}</div></div>
       <div class="fila">${filtrosTiendas(todas)}
@@ -298,7 +298,7 @@ async function vEnVivo() {
     </div>
     <div class="kpis">
       <div class="kpi"><div class="etq">Gasto hoy</div><div class="valor">${dinero(tot.g)}</div><div class="det muted">${filtradas.length} línea(s)</div></div>
-      <div class="kpi"><div class="etq">Mensajes hoy</div><div class="valor">${entero(tot.m)}</div><div class="det muted">Efectividad Hora</div></div>
+      <div class="kpi"><div class="etq">Mensajes hoy</div><div class="valor">${entero(tot.m)}</div><div class="det muted">Pancake en vivo</div></div>
       <div class="kpi"><div class="etq">CPR actual</div><div class="valor ${claseCpr(cprGlobal)}">${dinero(cprGlobal)}</div><div class="det muted">${tot.can ? `Costo/cantada ${dinero(tot.g / tot.can)}` : '—'}</div></div>
       <div class="kpi"><div class="etq">Ventas cantadas</div><div class="valor">${entero(tot.can)}</div><div class="det muted">${tot.m ? `Conv. ${(tot.can / tot.m * 100).toFixed(1)}%` : '—'}</div></div>
       <div class="kpi"><div class="etq">Ventas cargadas</div><div class="valor">${entero(tot.car)}</div><div class="det muted">${tot.v ? dinero(tot.v, true) : '—'}</div></div>
@@ -347,8 +347,8 @@ async function vEnVivo() {
     overlay.innerHTML = `<div class="carga-caja">
       <div class="carga-cab"><div class="spinner"></div><div><b>Actualizando Día en vivo</b><div class="muted pequeño">Esto puede tardar unos segundos…</div></div></div>
       <ul class="carga-pasos">
-        <li data-paso="logigho" class="activo">⏳ Consultando LogiGho (mensajes y ventas)…</li>
-        <li data-paso="pancake">⏸️ Esperando Pancake (gasto de hoy por número)…</li>
+        <li data-paso="logigho" class="activo">⏳ Consultando LogiGho (ventas hoy y días anteriores)…</li>
+        <li data-paso="pancake">⏸️ Esperando Pancake (mensajes y gasto de hoy)…</li>
         <li data-paso="tabla">⏸️ Esperando recarga del tablero…</li>
       </ul>
     </div>`;
@@ -375,10 +375,10 @@ async function vEnVivo() {
         paso('logigho', 'error', `✖ LogiGho: ${err.message}`);
       }
 
-      paso('pancake', 'activo', '⏳ Consultando Pancake (gasto de hoy por número)…');
+      paso('pancake', 'activo', '⏳ Consultando Pancake (mensajes y gasto de hoy)…');
       try {
         const rPan = await api('POST', '/api/pancake/sync');
-        const t = `Pancake: ${rPan.actualizadas + rPan.creadas} con gasto`;
+        const t = `Pancake: ${rPan.actualizadas + rPan.creadas} líneas`;
         msgs.push(t);
         paso('pancake', 'ok', `✔ ${t}`);
         huboOk = true;

@@ -295,6 +295,8 @@ async function sincronizarHoy(permitirBloqueo = false) {
 
   const hoy = hoyBogota();
   const combinado = new Map<string, Record<string, unknown>>();
+  const histTraf = new Map<string, Record<string, unknown>>();
+  const histHora = new Map<string, number>();
 
   const asegurar = (key: string, base: Record<string, unknown>) => {
     const actual = combinado.get(key) || {
@@ -307,9 +309,6 @@ async function sincronizarHoy(permitirBloqueo = false) {
       trafiker: base.trafiker || null,
       producto: base.producto || null,
       bpo: base.bpo || null,
-      presupuesto: null,
-      gasto: 0,
-      mensajes: 0,
       cantadas: 0,
       cargadas: 0,
       entregas: 0,
@@ -327,45 +326,15 @@ async function sincronizarHoy(permitirBloqueo = false) {
   if (dataTraf) {
     const ix = Object.fromEntries(dataTraf.campos.map((c, i) => [c, i]));
     for (const r of dataTraf.filas) {
-      if (String(r[ix.fecha] || '').slice(0, 10) !== hoy) continue;
+      const f = String(r[ix.fecha] || '').slice(0, 10);
+      if (!f) continue;
       const numero = digitos(r[ix.numero]);
       const linea = String(r[ix.linea] || r[ix.tienda] || '').trim();
       const key = numero || clave(linea);
       if (!key) continue;
-      const m = asegurar(key, {
-        linea: linea || numero,
-        numero: numero || null,
-        grupo: r[ix.tienda] || null,
-        coordinador: r[ix.coordinador] || null,
-        trafiker: r[ix.trafiker] || null,
-        producto: r[ix.producto] || null,
-        bpo: r[ix.bpo] || null,
-      });
-      m.gasto = Number(m.gasto || 0) + (Number(r[ix.gasto]) || 0);
-      m.cargadas = Number(m.cargadas || 0) + (Number(r[ix.cargadas]) || 0);
-      m.cantadas = Number(m.cantadas || 0) + (Number(r[ix.cantadas]) || 0);
-      m.entregas = Number(m.entregas || 0) + (Number(r[ix.entregas]) || 0);
-      m.devoluciones = Number(m.devoluciones || 0) + (Number(r[ix.devoluciones]) || 0);
-      m.pendientes = Number(m.pendientes || 0) + (Number(r[ix.pendientes]) || 0);
-      m.valor_ventas = Number(m.valor_ventas || 0) + (Number(r[ix.valor_ventas]) || 0);
-      if (r[ix.presupuesto] != null) m.presupuesto = Number(m.presupuesto || 0) + (Number(r[ix.presupuesto]) || 0);
-      if (ix.mensajes !== undefined) m.mensajes = Number(m.mensajes || 0) + (Number(r[ix.mensajes]) || 0);
-    }
-  }
 
-  if (dataHora) {
-    const ix = Object.fromEntries(dataHora.campos.map((c, i) => [c, i]));
-    const porLineaHora = new Map<string, { mensajes: number; cantadas: number; base: Record<string, unknown> }>();
-    for (const r of dataHora.filas) {
-      if (String(r[ix.fecha] || '').slice(0, 10) !== hoy) continue;
-      const numero = digitos(r[ix.numero]);
-      const linea = String(r[ix.linea] || r[ix.tienda] || '').trim();
-      const key = numero || clave(linea);
-      if (!key) continue;
-      const cur = porLineaHora.get(key) || {
-        mensajes: 0,
-        cantadas: 0,
-        base: {
+      if (f === hoy) {
+        const m = asegurar(key, {
           linea: linea || numero,
           numero: numero || null,
           grupo: r[ix.tienda] || null,
@@ -373,15 +342,63 @@ async function sincronizarHoy(permitirBloqueo = false) {
           trafiker: r[ix.trafiker] || null,
           producto: r[ix.producto] || null,
           bpo: r[ix.bpo] || null,
-        },
-      };
-      cur.mensajes += Number(r[ix.mensajes]) || 0;
-      cur.cantadas += Number(r[ix.cantadas]) || 0;
-      porLineaHora.set(key, cur);
+        });
+        m.cargadas = Number(m.cargadas || 0) + (Number(r[ix.cargadas]) || 0);
+        m.cantadas = Number(m.cantadas || 0) + (Number(r[ix.cantadas]) || 0);
+        m.entregas = Number(m.entregas || 0) + (Number(r[ix.entregas]) || 0);
+        m.devoluciones = Number(m.devoluciones || 0) + (Number(r[ix.devoluciones]) || 0);
+        m.pendientes = Number(m.pendientes || 0) + (Number(r[ix.pendientes]) || 0);
+        m.valor_ventas = Number(m.valor_ventas || 0) + (Number(r[ix.valor_ventas]) || 0);
+      } else if (f < hoy) {
+        const hk = `${f}|${key}`;
+        const h = histTraf.get(hk) || {
+          fecha: f, numero: numero || null, linea: linea || numero,
+          cantadas: 0, cargadas: 0, entregas: 0, devoluciones: 0, pendientes: 0, valor_ventas: 0,
+        };
+        h.cargadas = Number(h.cargadas) + (Number(r[ix.cargadas]) || 0);
+        h.cantadas = Number(h.cantadas) + (Number(r[ix.cantadas]) || 0);
+        h.entregas = Number(h.entregas) + (Number(r[ix.entregas]) || 0);
+        h.devoluciones = Number(h.devoluciones) + (Number(r[ix.devoluciones]) || 0);
+        h.pendientes = Number(h.pendientes) + (Number(r[ix.pendientes]) || 0);
+        h.valor_ventas = Number(h.valor_ventas) + (Number(r[ix.valor_ventas]) || 0);
+        histTraf.set(hk, h);
+      }
+    }
+  }
+
+  if (dataHora) {
+    const ix = Object.fromEntries(dataHora.campos.map((c, i) => [c, i]));
+    const porLineaHora = new Map<string, { cantadas: number; base: Record<string, unknown> }>();
+    for (const r of dataHora.filas) {
+      const f = String(r[ix.fecha] || '').slice(0, 10);
+      if (!f) continue;
+      const numero = digitos(r[ix.numero]);
+      const linea = String(r[ix.linea] || r[ix.tienda] || '').trim();
+      const key = numero || clave(linea);
+      if (!key) continue;
+
+      if (f === hoy) {
+        const cur = porLineaHora.get(key) || {
+          cantadas: 0,
+          base: {
+            linea: linea || numero,
+            numero: numero || null,
+            grupo: r[ix.tienda] || null,
+            coordinador: r[ix.coordinador] || null,
+            trafiker: r[ix.trafiker] || null,
+            producto: r[ix.producto] || null,
+            bpo: r[ix.bpo] || null,
+          },
+        };
+        cur.cantadas += Number(r[ix.cantadas]) || 0;
+        porLineaHora.set(key, cur);
+      } else if (f < hoy) {
+        const hk = `${f}|${key}`;
+        histHora.set(hk, (histHora.get(hk) || 0) + (Number(r[ix.cantadas]) || 0));
+      }
     }
     for (const [key, h] of porLineaHora.entries()) {
       const m = asegurar(key, h.base);
-      m.mensajes = h.mensajes;
       if (h.cantadas > 0) m.cantadas = h.cantadas;
     }
   }
@@ -402,22 +419,27 @@ async function sincronizarHoy(permitirBloqueo = false) {
     }
   }
 
+  // Preservar gasto, mensajes y presupuesto de Pancake en logigho_hoy
+  const { data: existentesHoy } = await db.from('logigho_hoy').select('clave_linea, gasto, mensajes, presupuesto').eq('fecha', hoy);
+  const previoHoy = new Map((existentesHoy || []).map((x) => [x.clave_linea, x]));
+
   const ahoraIso = new Date().toISOString();
   const filas = [...combinado.values()].map((m) => {
     const num = m.numero ? String(m.numero) : '';
     const tiendaId = (num && porNumero.get(num)) || porNombre.get(clave(m.linea)) || null;
+    const prev = previoHoy.get(String(m.clave_linea));
     return {
       ...m,
       tienda_id: tiendaId,
-      gasto: Math.round(Number(m.gasto || 0) * 100) / 100,
-      mensajes: Math.round(Number(m.mensajes || 0)),
+      gasto: prev ? Number(prev.gasto || 0) : 0,
+      mensajes: prev ? Number(prev.mensajes || 0) : 0,
+      presupuesto: prev?.presupuesto ?? null,
       cantadas: Math.round(Number(m.cantadas || 0)),
       cargadas: Math.round(Number(m.cargadas || 0)),
       entregas: Math.round(Number(m.entregas || 0)),
       devoluciones: Math.round(Number(m.devoluciones || 0)),
       pendientes: Math.round(Number(m.pendientes || 0)),
       valor_ventas: Math.round(Number(m.valor_ventas || 0) * 100) / 100,
-      presupuesto: m.presupuesto != null ? Math.round(Number(m.presupuesto) * 100) / 100 : null,
       actualizado_en: ahoraIso,
     };
   });
@@ -429,8 +451,66 @@ async function sincronizarHoy(permitirBloqueo = false) {
     if (error) throw new Error(error.message);
   }
 
-  await guardarAjustes({ last_sync: ahoraIso, last_status: `OK · ${filas.length} línea(s) de hoy` });
-  return { ok: true, fecha: hoy, lineas: filas.length, actualizado_en: ahoraIso };
+  // Enriquecer días pasados en metricas_diarias SOLO con ventas de LogiGho (sin tocar gasto/mensajes de Drive)
+  const porTiendaFecha = new Map<string, { tienda_id: number; fecha: string; cantadas: number; cargadas: number; entregas: number; devoluciones: number; pendientes: number; valor_ventas: number }>();
+  for (const [hk, h] of histTraf.entries()) {
+    const num = h.numero ? String(h.numero) : '';
+    const tiendaId = (num && porNumero.get(num)) || porNombre.get(clave(h.linea)) || null;
+    if (!tiendaId) continue;
+    const k = `${tiendaId}|${h.fecha}`;
+    const cur = porTiendaFecha.get(k) || {
+      tienda_id: tiendaId, fecha: String(h.fecha),
+      cantadas: 0, cargadas: 0, entregas: 0, devoluciones: 0, pendientes: 0, valor_ventas: 0,
+    };
+    const cantHora = histHora.get(hk) || 0;
+    cur.cantadas += Math.max(Number(h.cantadas || 0), cantHora);
+    cur.cargadas += Number(h.cargadas || 0);
+    cur.entregas += Number(h.entregas || 0);
+    cur.devoluciones += Number(h.devoluciones || 0);
+    cur.pendientes += Number(h.pendientes || 0);
+    cur.valor_ventas += Number(h.valor_ventas || 0);
+    porTiendaFecha.set(k, cur);
+  }
+
+  let histActualizadas = 0;
+  const fechasHist = [...new Set([...porTiendaFecha.values()].map((x) => x.fecha))];
+  if (fechasHist.length) {
+    const { data: existentes } = await db
+      .from('metricas_diarias')
+      .select('id, tienda_id, fecha, ventas, monto_ventas, cantadas, cargadas, entregas, devoluciones, pendientes')
+      .in('fecha', fechasHist);
+
+    const cambios: Array<Promise<unknown>> = [];
+    for (const row of existentes || []) {
+      const l = porTiendaFecha.get(`${row.tienda_id}|${row.fecha}`);
+      if (!l) continue;
+      const cantadas = Math.round(l.cantadas);
+      const cargadas = Math.round(l.cargadas);
+      const entregas = Math.round(l.entregas);
+      const devoluciones = Math.round(l.devoluciones);
+      const pendientes = Math.round(l.pendientes);
+      const ventas = cargadas > 0 ? cargadas : cantadas;
+      const monto_ventas = l.valor_ventas > 0 ? Math.round(l.valor_ventas * 100) / 100 : row.monto_ventas;
+
+      const cambio = row.cantadas !== cantadas || row.cargadas !== cargadas || row.ventas !== ventas ||
+        row.entregas !== entregas || row.devoluciones !== devoluciones || row.pendientes !== pendientes ||
+        Number(row.monto_ventas || 0) !== Number(monto_ventas || 0);
+      if (!cambio) continue;
+
+      histActualizadas++;
+      cambios.push(
+        db.from('metricas_diarias').update({
+          cantadas, cargadas, ventas, monto_ventas, entregas, devoluciones, pendientes,
+        }).eq('id', row.id),
+      );
+    }
+    for (let i = 0; i < cambios.length; i += 20) {
+      await Promise.all(cambios.slice(i, i + 20));
+    }
+  }
+
+  await guardarAjustes({ last_sync: ahoraIso, last_status: `OK · ${filas.length} hoy · ${histActualizadas} días ant.` });
+  return { ok: true, fecha: hoy, lineas: filas.length, historico_actualizadas: histActualizadas, actualizado_en: ahoraIso };
 }
 
 async function obtenerEstado() {

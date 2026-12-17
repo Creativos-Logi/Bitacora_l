@@ -112,15 +112,16 @@ async function listarPaginasDeTokens(tokens: string[]): Promise<PaginaPancake[]>
   return [...porNumero.values()];
 }
 
-async function gastoHoyPagina(pag: PaginaPancake, since: number, until: number, tasaUsd: number) {
+async function datosHoyPagina(pag: PaginaPancake, since: number, until: number, tasaUsd: number) {
   const qBase = `page_access_token=${encodeURIComponent(pag.pageToken)}&since=${since}&until=${until}`;
-  const [resFb, resCamp] = await Promise.all([
+  const [resFb, resCamp, resStats] = await Promise.all([
     pedirJson(`${PANCAKE_PAGE_API}/pages/${encodeURIComponent(pag.id)}/statistics/pages_campaigns?${qBase}&type=facebook`).catch(() => ({})),
     pedirJson(`${PANCAKE_PAGE_API}/pages/${encodeURIComponent(pag.id)}/statistics/pages_campaigns?${qBase}&type=by_campaign`).catch(() => ({})),
+    pedirJson(`${PANCAKE_PAGE_API}/pages/${encodeURIComponent(pag.id)}/statistics/pages?${qBase}`).catch(() => null),
   ]);
 
-  const extraerLista = (r: Record<string, unknown>) =>
-    (Array.isArray(r.data) ? r.data : []) as Array<Record<string, unknown>>;
+  const extraerLista = (r: Record<string, unknown> | null) =>
+    (r && Array.isArray(r.data) ? r.data : []) as Array<Record<string, unknown>>;
 
   const campList = [...extraerLista(resFb), ...extraerLista(resCamp)];
   const vistas = new Set<string>();
@@ -148,9 +149,27 @@ async function gastoHoyPagina(pag: PaginaPancake, since: number, until: number, 
     }
   }
 
+  let mensajes: number | null = null;
+  if (resStats) {
+    const statsList = extraerLista(resStats);
+    let crmNew = 0;
+    let crmInter = 0;
+    for (const h of statsList) {
+      const nc = Number(h.new_customer_count || 0) || 0;
+      const ni = Number(h.new_inbox_count || 0) || 0;
+      const ii = Number(h.inbox_interactive_count || 0) || 0;
+      const ci = Number(h.customer_inbox_count || 0) || 0;
+      const ic = Number(h.interaction_count || h.message_count || 0) || 0;
+      crmNew += nc;
+      crmInter += nc > 0 ? nc : (ni > 0 ? ni : (ii > 0 ? ii : (ci > 0 ? ci : ic)));
+    }
+    mensajes = Math.round(crmNew > 0 ? crmNew : crmInter);
+  }
+
   return {
     gasto: Math.round(gasto * 100) / 100,
     presupuesto: presupuesto > 0 ? Math.round(presupuesto * 100) / 100 : null,
+    mensajes,
   };
 }
 
@@ -167,13 +186,13 @@ async function sincronizarPancakeHoy() {
   const tasaUsd = await leerTasaUsd();
 
   const paginas = await listarPaginasDeTokens(tokens);
-  const resultados = new Map<string, { pag: PaginaPancake; gasto: number; presupuesto: number | null }>();
+  const resultados = new Map<string, { pag: PaginaPancake; gasto: number; presupuesto: number | null; mensajes: number | null }>();
 
   // Consultar en lotes de 5 para no saturar la red ni agotar el tiempo
   for (let i = 0; i < paginas.length; i += 5) {
     const lote = paginas.slice(i, i + 5);
     const salidas = await Promise.all(lote.map(async (pag) => {
-      const m = await gastoHoyPagina(pag, since, until, tasaUsd);
+      const m = await datosHoyPagina(pag, since, until, tasaUsd);
       return { pag, ...m };
     }));
     for (const r of salidas) resultados.set(r.pag.numero, r);
@@ -221,7 +240,7 @@ async function sincronizarPancakeHoy() {
         bpo: existente.bpo ?? tienda?.bpo ?? null,
         presupuesto: (existente.presupuesto && Number(existente.presupuesto) > 0) ? existente.presupuesto : info.presupuesto,
         gasto: info.gasto,
-        mensajes: existente.mensajes ?? 0,
+        mensajes: info.mensajes !== null ? info.mensajes : (existente.mensajes ?? 0),
         cantadas: existente.cantadas ?? 0,
         cargadas: existente.cargadas ?? 0,
         entregas: existente.entregas ?? 0,
@@ -230,7 +249,7 @@ async function sincronizarPancakeHoy() {
         valor_ventas: existente.valor_ventas ?? 0,
         actualizado_en: ahoraIso,
       });
-    } else if (tienda || info.gasto > 0) {
+    } else if (tienda || info.gasto > 0 || (info.mensajes ?? 0) > 0) {
       creadas++;
       upserts.push({
         fecha: hoy,
@@ -245,7 +264,7 @@ async function sincronizarPancakeHoy() {
         bpo: tienda?.bpo ?? null,
         presupuesto: info.presupuesto,
         gasto: info.gasto,
-        mensajes: 0,
+        mensajes: info.mensajes ?? 0,
         cantadas: 0,
         cargadas: 0,
         entregas: 0,
