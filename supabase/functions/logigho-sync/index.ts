@@ -78,6 +78,8 @@ interface AjustesLogiGho {
   auth_blocked_at?: string | null;
   last_sync?: string | null;
   last_status?: string | null;
+  last_version_key?: string | null;
+  last_sync_date?: string | null;
 }
 
 function bloqueoActivo(cfg: AjustesLogiGho): boolean {
@@ -265,7 +267,7 @@ function versionActiva(reporte: Record<string, unknown> | undefined) {
 }
 
 // ---------------------------------------------------------------- sincronización de HOY
-async function sincronizarHoy(permitirBloqueo = false) {
+async function sincronizarHoy(permitirBloqueo = false, forzar = false) {
   let cfg = await renovarToken(false, permitirBloqueo);
   const { res: reportes, cfg: cfg1 } = await conReintentoAuth(cfg, listarReportes);
   cfg = cfg1;
@@ -277,6 +279,16 @@ async function sincronizarHoy(permitirBloqueo = false) {
 
   if (!vHora?.S3Bucket && !vTraf?.S3Bucket) {
     throw new Error('No se encontraron los reportes Seguimiento Efectividad Hora / Trafficker en LogiGho');
+  }
+
+  const hoy = hoyBogota();
+  const claveVer = (v: Record<string, unknown> | null) =>
+    v ? `${v.VersionId || ''}@${v.FechaSubida || ''}@${v.S3Key || ''}` : '-';
+  const versionKey = `${claveVer(vHora)}|${claveVer(vTraf)}`;
+
+  if (!forzar && cfg.last_version_key === versionKey && cfg.last_sync_date === hoy) {
+    const { count } = await db.from('logigho_hoy').select('id', { count: 'exact', head: true }).eq('fecha', hoy);
+    return { ok: true, omitido: true, fecha: hoy, lineas: count || 0, historico_actualizadas: 0, actualizado_en: cfg.last_sync || new Date().toISOString() };
   }
 
   let dataHora: { campos: string[]; filas: unknown[][] } | null = null;
@@ -293,7 +305,6 @@ async function sincronizarHoy(permitirBloqueo = false) {
     dataTraf = extraerDataHtml(html);
   }
 
-  const hoy = hoyBogota();
   const combinado = new Map<string, Record<string, unknown>>();
   const histTraf = new Map<string, Record<string, unknown>>();
   const histHora = new Map<string, number>();
@@ -497,8 +508,11 @@ async function sincronizarHoy(permitirBloqueo = false) {
       if (lote.length < 1000) break;
     }
 
+    const fechaCorte = new Date(Date.parse(`${hoy}T12:00:00Z`) - 7 * 86400000).toISOString().slice(0, 10);
     const cambios: Array<Promise<unknown>> = [];
     for (const row of existentes) {
+      // Días de hace más de 7 días que ya tienen ventas de LogiGho guardadas se ignoran
+      if (!forzar && String(row.fecha) < fechaCorte && row.cantadas != null) continue;
       const l = porTiendaFecha.get(`${row.tienda_id}|${row.fecha}`);
       if (!l) continue;
       const cantadas = Math.round(l.cantadas);
@@ -526,7 +540,12 @@ async function sincronizarHoy(permitirBloqueo = false) {
     }
   }
 
-  await guardarAjustes({ last_sync: ahoraIso, last_status: `OK · ${filas.length} hoy · ${histActualizadas} días ant.` });
+  await guardarAjustes({
+    last_sync: ahoraIso,
+    last_status: `OK · ${filas.length} hoy · ${histActualizadas} días ant.`,
+    last_version_key: versionKey,
+    last_sync_date: hoy,
+  });
   return { ok: true, fecha: hoy, lineas: filas.length, historico_actualizadas: histActualizadas, actualizado_en: ahoraIso };
 }
 
@@ -595,7 +614,7 @@ Deno.serve(async (req) => {
     }
 
     if (body.accion === 'sync') {
-      return responder(await sincronizarHoy(true));
+      return responder(await sincronizarHoy(true, Boolean(body.forzar)));
     }
 
     return responder({ error: 'Acción desconocida' }, 400);
