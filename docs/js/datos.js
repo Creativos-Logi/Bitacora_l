@@ -180,7 +180,7 @@ ruta('GET', '/api/tablero', async ({ q }) => {
   const ini7 = sumarDias(fechaDatos, -7);
   const [tiendas, metricas, notas] = await Promise.all([
     sb.from('tiendas').select('*').eq('activa', true).order('orden').order('nombre').then(ok),
-    todas(() => sb.from('metricas_diarias').select('*').gte('fecha', ini7).lte('fecha', fechaDatos)).then((f) => f.map(normM)),
+    todas(() => sb.from('metricas_diarias').select('*').gte('fecha', ini7).lte('fecha', fechaDatos).order('id')).then((f) => f.map(normM)),
     sb.from('notas_cambios').select('*').eq('fecha', dia).order('creado_en').then(ok),
   ]);
   const de = (f) => new Map(metricas.filter((m) => m.fecha === f).map((m) => [m.tienda_id, m]));
@@ -300,7 +300,7 @@ ruta('GET', '/api/presupuesto', async ({ q }) => {
   const [tiendas, presupuestos, metricas] = await Promise.all([
     sb.from('tiendas').select('id, nombre, orden').eq('activa', true).order('orden').order('nombre').then(ok),
     sb.from('presupuestos').select('*').eq('mes', mes).then(ok),
-    todas(() => sb.from('metricas_diarias').select('tienda_id, gasto').gte('fecha', `${mes}-01`).lte('fecha', fin)),
+    todas(() => sb.from('metricas_diarias').select('tienda_id, gasto').gte('fecha', `${mes}-01`).lte('fecha', fin).order('id')),
   ]);
   const monto = new Map(presupuestos.map((p) => [p.tienda_id, Number(p.monto)]));
   return {
