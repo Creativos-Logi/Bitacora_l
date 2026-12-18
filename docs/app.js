@@ -366,7 +366,7 @@ async function vEnVivo() {
     try {
       try {
         const rLogi = await api('POST', '/api/logigho/sync');
-        const t = `LogiGho: ${rLogi.lineas} hoy · ${rLogi.historico_actualizadas ?? 0} días ant.`;
+        const t = `LogiGho: ${rLogi.lineas} hoy${rLogi.historico_actualizadas ? ` · ${rLogi.historico_actualizadas} nuevos` : ''}`;
         msgs.push(t);
         paso('logigho', 'ok', `✔ ${t}`);
         huboOk = true;

@@ -508,11 +508,10 @@ async function sincronizarHoy(permitirBloqueo = false, forzar = false) {
       if (lote.length < 1000) break;
     }
 
-    const fechaCorte = new Date(Date.parse(`${hoy}T12:00:00Z`) - 7 * 86400000).toISOString().slice(0, 10);
     const cambios: Array<Promise<unknown>> = [];
     for (const row of existentes) {
-      // Días de hace más de 7 días que ya tienen ventas de LogiGho guardadas se ignoran
-      if (!forzar && String(row.fecha) < fechaCorte && row.cantadas != null) continue;
+      // Cualquier día pasado que ya tenga ventas de LogiGho guardadas se ignora para siempre
+      if (!forzar && row.cantadas != null) continue;
       const l = porTiendaFecha.get(`${row.tienda_id}|${row.fecha}`);
       if (!l) continue;
       const cantadas = Math.round(l.cantadas);
