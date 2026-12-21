@@ -258,7 +258,7 @@ async function sincronizarPancakeHoy() {
         trafiker: existente.trafiker ?? tienda?.trafiker ?? null,
         producto: existente.producto ?? tienda?.producto ?? null,
         bpo: existente.bpo ?? tienda?.bpo ?? null,
-        presupuesto: (existente.presupuesto && Number(existente.presupuesto) > 0) ? existente.presupuesto : info.presupuesto,
+        presupuesto: info.presupuesto ?? existente.presupuesto,
         gasto: info.gasto,
         mensajes: info.mensajes !== null ? info.mensajes : (existente.mensajes ?? 0),
         cantadas: existente.cantadas ?? 0,
