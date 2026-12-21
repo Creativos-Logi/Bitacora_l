@@ -313,11 +313,15 @@ async function vEnVivo() {
           const cpr = cprDe(r.gasto, r.mensajes);
           const est = estadoCpr({ gasto: r.gasto, mensajes: r.mensajes, cpr });
           const meta = [r.grupo, r.coordinador, r.trafiker, r.bpo].filter(Boolean).join(' · ');
+          const diffP = r.presupuesto && r.presupuesto_anterior ? r.presupuesto - r.presupuesto_anterior : 0;
+          const badgeP = Math.abs(diffP) >= 1000
+            ? `<div class="pequeño ${diffP > 0 ? 'delta-bien' : 'delta-mal'}" title="Último día: ${dinero(r.presupuesto_anterior)}">${diffP > 0 ? '▲ +' : '▼ -'}${dinero(Math.abs(diffP), true)} vs ant.</div>`
+            : '';
           return `<tr>
             <td class="pos">${i + 1}</td>
             <td><b>${esc(r.nombre)}</b>${etiquetaProducto(r)}${r.numero ? ` <span class="muted pequeño">${esc(r.numero)}</span>` : ''}
               ${meta ? `<div class="muted pequeño">${esc(meta)}</div>` : ''}</td>
-            <td class="num">${r.presupuesto ? `${dinero(r.presupuesto)}<div class="pequeño ${r.gasto > r.presupuesto * 1.05 ? 'delta-mal' : 'muted'}">${Math.round((r.gasto || 0) / r.presupuesto * 100)}%</div>` : '<span class="muted">—</span>'}</td>
+            <td class="num">${r.presupuesto ? `${dinero(r.presupuesto)}<div class="pequeño ${r.gasto > r.presupuesto * 1.05 ? 'delta-mal' : 'muted'}">${Math.round((r.gasto || 0) / r.presupuesto * 100)}%</div>${badgeP}` : '<span class="muted">—</span>'}</td>
             <td class="num">${dinero(r.gasto)}</td>
             <td class="num">${entero(r.mensajes)}</td>
             <td class="num ${claseCpr(cpr)}"><b>${dinero(cpr)}</b></td>

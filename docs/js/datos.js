@@ -398,8 +398,15 @@ ruta('GET', '/api/drive/archivos', async () => {
 // ---- LogiGho (Día en vivo: solo HOY, separado de metricas_diarias)
 ruta('GET', '/api/logigho/hoy', async () => {
   const fecha = hoyLocal();
-  const filas = await todas(() =>
-    sb.from('logigho_hoy').select('*, tiendas(nombre, orden, activa)').eq('fecha', fecha).order('id'));
+  const [filas, prevBudgets] = await Promise.all([
+    todas(() => sb.from('logigho_hoy').select('*, tiendas(nombre, orden, activa)').eq('fecha', fecha).order('id')),
+    sb.from('metricas_diarias').select('tienda_id, presupuesto, fecha').lt('fecha', fecha)
+      .not('presupuesto', 'is', null).gt('presupuesto', 0).order('fecha', { ascending: false }).limit(400).then(ok),
+  ]);
+  const prevPresup = new Map();
+  for (const p of prevBudgets) {
+    if (!prevPresup.has(p.tienda_id)) prevPresup.set(p.tienda_id, num(p.presupuesto));
+  }
   const normFila = ({ tiendas, ...r }) => ({
     ...r,
     nombre: tiendas?.nombre || r.linea,
@@ -407,6 +414,7 @@ ruta('GET', '/api/logigho/hoy', async () => {
     gasto: num(r.gasto) ?? 0,
     cpr: num(r.cpr),
     presupuesto: num(r.presupuesto),
+    presupuesto_anterior: r.tienda_id ? (prevPresup.get(r.tienda_id) ?? null) : null,
     valor_ventas: num(r.valor_ventas) ?? 0,
     actualizado_en_iso: r.actualizado_en,
     actualizado_en: horaLocal(r.actualizado_en),

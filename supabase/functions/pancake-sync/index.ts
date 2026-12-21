@@ -68,10 +68,23 @@ async function leerTasaUsd(): Promise<number> {
 }
 
 async function pedirJson(url: string): Promise<Record<string, unknown>> {
-  const resp = await fetch(url, { headers: { Accept: 'application/json' } });
+  const resp = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
   const txt = await resp.text();
   if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${txt.slice(0, 180)}`);
   return JSON.parse(txt);
+}
+
+async function conConcurrencia<T, R>(items: T[], limite: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const salida: R[] = new Array(items.length);
+  let idx = 0;
+  const trabajadores = Array.from({ length: Math.min(limite, items.length) }, async () => {
+    while (idx < items.length) {
+      const i = idx++;
+      salida[i] = await fn(items[i]);
+    }
+  });
+  await Promise.all(trabajadores);
+  return salida;
 }
 
 interface PaginaPancake {
@@ -208,15 +221,12 @@ async function sincronizarPancakeHoy() {
   const paginas = await listarPaginasDeTokens(tokens);
   const resultados = new Map<string, { pag: PaginaPancake; gasto: number; presupuesto: number | null; mensajes: number | null }>();
 
-  // Consultar en lotes de 5 para no saturar la red ni agotar el tiempo
-  for (let i = 0; i < paginas.length; i += 5) {
-    const lote = paginas.slice(i, i + 5);
-    const salidas = await Promise.all(lote.map(async (pag) => {
-      const m = await datosHoyPagina(pag, since, until, tasaUsd);
-      return { pag, ...m };
-    }));
-    for (const r of salidas) resultados.set(r.pag.numero, r);
-  }
+  // Pool asíncrono de 15 páginas en paralelo (sin esperar a la más lenta de un lote fijo)
+  const salidas = await conConcurrencia(paginas, 15, async (pag) => {
+    const m = await datosHoyPagina(pag, since, until, tasaUsd);
+    return { pag, ...m };
+  });
+  for (const r of salidas) resultados.set(r.pag.numero, r);
 
   // Cargar filas actuales de logigho_hoy (de hoy) y tiendas (para cruzar por número)
   const [{ data: hoyRows }, { data: tiendas }] = await Promise.all([
