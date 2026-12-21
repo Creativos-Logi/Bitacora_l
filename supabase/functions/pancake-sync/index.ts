@@ -142,9 +142,29 @@ async function datosHoyPagina(pag: PaginaPancake, since: number, until: number, 
     const st = String(c.status || c.ad_status || 'ACTIVE').toUpperCase();
     if (st !== 'PAUSED' && st !== 'DELETED' && st !== 'ARCHIVED') {
       const rawDaily = Number(c.daily_budget || 0);
+      const rawLifetime = Number(c.lifetime_budget || 0);
+      const nombreCamp = String(c.name || c.campaign_name || '');
+      const mDias = nombreCamp.match(/(?:^|[^a-z0-9])(\d+)\s*d(?:ias|ías)?(?:[^a-z0-9]|$)/i);
+      const diasNombre = mDias ? Number(mDias[1]) : 0;
+
       if (Number.isFinite(rawDaily) && rawDaily > 0) {
         const cleanDaily = esUsd && rawDaily > 500 ? rawDaily / 100 : rawDaily;
         presupuesto += cleanDaily * factor;
+      } else if (Number.isFinite(rawLifetime) && rawLifetime > 0) {
+        if (diasNombre > 0) {
+          presupuesto += (rawLifetime / diasNombre) * factor;
+        } else if (c.start_time && (c.stop_time || c.end_time)) {
+          const diffDias = Math.max(1, Math.round((Date.parse(String(c.stop_time || c.end_time)) - Date.parse(String(c.start_time))) / 86400000));
+          presupuesto += (rawLifetime / diffDias) * factor;
+        }
+      } else {
+        let rawBudget = Number(c.budget || 0);
+        if (Number.isFinite(rawBudget) && rawBudget > 0) {
+          if (esUsd && rawBudget > 500) rawBudget = rawBudget / 100;
+          const copVal = rawBudget * factor;
+          if (copVal > 2000000 && diasNombre > 0) presupuesto += copVal / diasNombre;
+          else if (copVal <= 2000000) presupuesto += copVal;
+        }
       }
     }
   }
