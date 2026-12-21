@@ -191,6 +191,7 @@ async function vBitacora() {
           <th class="num">CPR</th><th>Estado</th><th class="num">vs día ant.</th><th class="num">CPR 7d</th>
           <th class="num">Ventas</th><th class="num">Costo/venta</th><th>Cambios de hoy (${fechaCorta(d.dia)})</th></tr></thead>
         <tbody></tbody><tfoot></tfoot></table>`
+      : nOcultas ? `<div class="vacio">Las ${nOcultas} tienda(s) filtradas están ocultas (no vienen con actividad en el archivo de ese día). Pulsa <b>Mostrar ocultas (${nOcultas})</b> arriba para verlas.</div>`
       : '<div class="vacio">Aún no hay tiendas. <a href="#tiendas">Agrega tus tiendas</a> para empezar.</div>'}
     </div>`;
   enlazarDia(vBitacora);

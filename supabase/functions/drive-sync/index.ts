@@ -529,8 +529,21 @@ async function sincronizar(forzar: boolean, salto = 0) {
       const { metricas, sinTienda } = agrupar(registros, tiendas);
       sinTienda.forEach((s) => res.sinTienda.add(s));
       if (metricas.length) {
+        let filasUpsert = metricas.map((m) => ({ ...m, fuente: 'drive' }));
+        if (!forzar) {
+          const fechasArch = [...new Set(filasUpsert.map((m) => String(m.fecha)))];
+          const { data: prevs } = await db.from('metricas_diarias').select('tienda_id, fecha, gasto, mensajes').in('fecha', fechasArch);
+          const prevMap = new Map((prevs || []).map((p) => [`${p.tienda_id}|${p.fecha}`, p]));
+          filasUpsert = filasUpsert.map((m) => {
+            const p = prevMap.get(`${m.tienda_id}|${m.fecha}`);
+            if (p && Number(m.gasto || 0) === 0 && Number(m.mensajes || 0) === 0 && (Number(p.gasto || 0) > 0 || Number(p.mensajes || 0) > 0)) {
+              return { ...m, gasto: p.gasto, mensajes: p.mensajes };
+            }
+            return m;
+          });
+        }
         const { error } = await db.from('metricas_diarias')
-          .upsert(metricas.map((m) => ({ ...m, fuente: 'drive' })), { onConflict: 'tienda_id,fecha' });
+          .upsert(filasUpsert, { onConflict: 'tienda_id,fecha' });
         if (error) throw new Error(error.message);
       }
       await marcar(a, 'ok', metricas.length, sinTienda.length ? `Sin tienda: ${sinTienda.join(', ')}` : null);

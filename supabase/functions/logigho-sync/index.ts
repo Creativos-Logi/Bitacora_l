@@ -287,8 +287,13 @@ async function sincronizarHoy(permitirBloqueo = false, forzar = false) {
   const versionKey = `${claveVer(vHora)}|${claveVer(vTraf)}`;
 
   if (!forzar && cfg.last_version_key === versionKey && cfg.last_sync_date === hoy) {
-    const { count } = await db.from('logigho_hoy').select('id', { count: 'exact', head: true }).eq('fecha', hoy);
-    return { ok: true, omitido: true, fecha: hoy, lineas: count || 0, historico_actualizadas: 0, actualizado_en: cfg.last_sync || new Date().toISOString() };
+    const [{ count }, { count: pendientesHist }] = await Promise.all([
+      db.from('logigho_hoy').select('id', { count: 'exact', head: true }).eq('fecha', hoy),
+      db.from('metricas_diarias').select('id', { count: 'exact', head: true }).lt('fecha', hoy).is('cantadas', null),
+    ]);
+    if (!pendientesHist) {
+      return { ok: true, omitido: true, fecha: hoy, lineas: count || 0, historico_actualizadas: 0, actualizado_en: cfg.last_sync || new Date().toISOString() };
+    }
   }
 
   let dataHora: { campos: string[]; filas: unknown[][] } | null = null;
