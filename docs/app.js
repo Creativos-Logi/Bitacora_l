@@ -595,15 +595,26 @@ async function vHistorico(tipo) {
 async function vCambios() {
   const f = estado.filtroCambios ||= { desde: sumarDias(hoy(), -30), hasta: hoy(), tienda_id: '', tipo: '' };
   const qs = new URLSearchParams(Object.entries(f).filter(([k, v]) => v && k !== 'q')).toString();
-  const [tiendas, notasBd, met] = await Promise.all([
+  const [tiendas, notasBd, met, hoyData] = await Promise.all([
     listaTiendas(false),
     api('GET', `/api/notas?${qs}`),
     api('GET', `/api/metricas?desde=${sumarDias(f.desde, -3)}&hasta=${sumarDias(f.hasta, 3)}`),
+    api('GET', '/api/logigho/hoy').catch(() => ({ filas: [] })),
   ]);
   const mapaT = mapaTiendas(tiendas);
   const notas = notasBd.filter((n) => pasaFiltroId(mapaT, n.tienda_id, n.descripcion));
   const porTienda = new Map();
   for (const m of met.filas) porTienda.set(`${m.tienda_id}|${m.fecha}`, m);
+  const hoyPorTienda = new Map();
+  for (const r of hoyData.filas || []) {
+    if (!r.tienda_id) continue;
+    const cpr = cprDe(r.gasto, r.mensajes);
+    const prev = hoyPorTienda.get(r.tienda_id);
+    if (!prev || (r.gasto || 0) > (prev.gasto || 0)) {
+      hoyPorTienda.set(r.tienda_id, { cpr, gasto: r.gasto || 0, mensajes: r.mensajes || 0 });
+    }
+  }
+  const vistasHoy = new Set();
   const cprVentana = (tid, ini, dias) => {
     let g = 0, ms = 0;
     for (let i = 0; i < dias; i++) { const m = porTienda.get(`${tid}|${sumarDias(ini, i)}`); if (m) { g += m.gasto; ms += m.mensajes; } }
@@ -622,16 +633,20 @@ async function vCambios() {
     </div>
     <div class="tarjeta tabla-wrap">
       ${notas.length ? `<table><thead><tr><th>Fecha</th><th>Tienda</th><th>Tipo</th><th>Descripción</th>
-        <th class="num" title="CPR de los 3 días antes vs los 3 días desde el cambio">Efecto en CPR (3d antes → 3d después)</th><th>Registrada</th><th></th></tr></thead>
+        <th class="num" title="CPR de los 3 días antes vs los 3 días desde el cambio">Efecto en CPR (3d antes → 3d después)</th><th class="num" title="CPR en vivo de hoy (solo se muestra en el cambio más reciente de cada tienda)">CPR hoy</th><th>Registrada</th><th></th></tr></thead>
         <tbody>${notas.map((n) => {
           const antes = cprVentana(n.tienda_id, sumarDias(n.fecha, -3), 3);
           const despues = cprVentana(n.tienda_id, n.fecha, 3);
           const d = antes && despues ? (despues / antes - 1) * 100 : null;
+          const mostrarHoy = n.tienda_id && !vistasHoy.has(n.tienda_id) && hoyPorTienda.has(n.tienda_id);
+          if (mostrarHoy) vistasHoy.add(n.tienda_id);
+          const h = mostrarHoy ? hoyPorTienda.get(n.tienda_id) : null;
           notasPorId.set(n.id, n);
           return `<tr><td>${fechaLarga(n.fecha)}</td><td><b>${esc(n.nombre)}</b>${etiquetaProductoId(n.tienda_id)}</td>
             <td title="${esc(TIPOS_NOTA[n.tipo] || n.tipo)}" style="font-size:18px;text-align:center">${ICONOS_NOTA[n.tipo] || '📝'}</td>
             <td style="white-space:normal;min-width:260px">${esc(n.descripcion)}</td>
             <td class="num">${dinero(antes)} → ${dinero(despues)} ${d == null ? '' : `<span class="${d > 0 ? 'delta-mal' : 'delta-bien'}">${d > 0 ? '▲' : '▼'} ${pct(d)}</span>`}</td>
+            ${h ? `<td class="num ${claseCpr(h.cpr)}" title="Hoy: ${dinero(h.gasto)} / ${entero(h.mensajes)} msj"><b>${dinero(h.cpr)}</b></td>` : '<td class="num muted">—</td>'}
             <td class="muted pequeño">${esc(n.creado_en)}</td>
             <td style="white-space:nowrap"><button class="mini" data-editar-nota="${n.id}">Editar</button> <button class="mini peligro" data-borrar="${n.id}">Eliminar</button></td></tr>`;
         }).join('')}</tbody></table>` : '<div class="vacio">No hay cambios registrados con estos filtros</div>'}
