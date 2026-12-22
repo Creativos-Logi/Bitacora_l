@@ -420,6 +420,10 @@ async function vEnVivo() {
     return a;
   }, { g: 0, m: 0, can: 0, car: 0, ent: 0, dev: 0, p: 0, v: 0 });
   const cprGlobal = cprDe(tot.g, tot.m);
+  const costoVentaDe = (r) => {
+    const v = (r.cargadas || 0) > 0 ? r.cargadas : (r.cantadas || 0);
+    return v > 0 && (r.gasto || 0) > 0 ? r.gasto / v : null;
+  };
   const valEnVivo = (r, col) => {
     if (col === 'presupuesto') return r.presupuesto ?? null;
     if (col === 'gasto') return r.gasto ?? null;
@@ -427,6 +431,7 @@ async function vEnVivo() {
     if (col === 'cpr') return cprDe(r.gasto, r.mensajes);
     if (col === 'cantadas') return r.cantadas ?? null;
     if (col === 'cargadas') return r.cargadas ?? null;
+    if (col === 'costoventa') return costoVentaDe(r);
     if (col === 'valor_ventas') return r.valor_ventas ?? null;
     return null;
   };
@@ -452,7 +457,7 @@ async function vEnVivo() {
       ${filtradas.length ? `<table>
         <thead><tr><th class="pos">#</th><th>Tienda / Línea</th>${thOrd('presupuesto', 'Presupuesto')}${thOrd('gasto', 'Gasto')}
           ${thOrd('mensajes', 'Mensajes')}${thOrd('cpr', 'CPR')}<th>Estado</th>
-          ${thOrd('cantadas', 'Cantadas')}${thOrd('cargadas', 'Cargadas')}<th class="num">Ent. / Dev.</th>${thOrd('valor_ventas', 'Valor ventas')}</tr></thead>
+          ${thOrd('cantadas', 'Cantadas')}${thOrd('cargadas', 'Cargadas')}${thOrd('costoventa', 'Costo/venta')}<th class="num">Ent. / Dev.</th>${thOrd('valor_ventas', 'Valor ventas')}</tr></thead>
         <tbody>${filasOrd.map((r, i) => {
           const cpr = cprDe(r.gasto, r.mensajes);
           const est = estadoCpr({ gasto: r.gasto, mensajes: r.mensajes, cpr });
@@ -472,6 +477,7 @@ async function vEnVivo() {
             <td><span class="estado ${est.clase}">${est.texto}</span></td>
             <td class="num">${entero(r.cantadas)}</td>
             <td class="num">${entero(r.cargadas)}</td>
+            <td class="num" title="${(r.cargadas || 0) > 0 ? 'Gasto ÷ cargadas' : 'Gasto ÷ cantadas'}">${dinero(costoVentaDe(r))}</td>
             <td class="num muted">${entero(r.entregas)} / ${entero(r.devoluciones)}</td>
             <td class="num">${r.valor_ventas ? dinero(r.valor_ventas) : '—'}</td>
           </tr>`;
@@ -479,6 +485,7 @@ async function vEnVivo() {
         <tfoot><tr><td></td><td>Total (${filtradas.length})</td><td class="num">${tot.p ? dinero(tot.p) : ''}</td>
           <td class="num">${dinero(tot.g)}</td><td class="num">${entero(tot.m)}</td><td class="num">${dinero(cprGlobal)}</td><td></td>
           <td class="num">${entero(tot.can)}</td><td class="num">${entero(tot.car)}</td>
+          <td class="num">${dinero((tot.car > 0 ? tot.car : tot.can) > 0 ? tot.g / (tot.car > 0 ? tot.car : tot.can) : null)}</td>
           <td class="num muted">${entero(tot.ent)} / ${entero(tot.dev)}</td><td class="num">${tot.v ? dinero(tot.v) : '—'}</td></tr></tfoot>
       </table>` : `<div class="vacio">No hay datos de hoy sincronizados desde LogiGho todavía.<br><br>
         Configura tu token o usuario en <a href="#integraciones">⚙️ Configuración</a> y pulsa <b>⟳ Actualizar hoy</b>.</div>`}
