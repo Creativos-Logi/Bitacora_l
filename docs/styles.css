@@ -227,3 +227,6 @@ body.sin-sesion .menu { display: none; }
 .carga-pasos li.activo { color: var(--tinta); font-weight: 600; outline: 1px solid var(--acento-suave); }
 .carga-pasos li.ok { background: var(--ok-suave); color: var(--ok-texto); }
 .carga-pasos li.error { background: var(--critico-suave); color: var(--critico); }
+th.ordenable { cursor: pointer; user-select: none; }
+th.ordenable:hover { color: var(--tinta); }
+th.ordenable.activo { color: var(--acento); }

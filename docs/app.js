@@ -8,7 +8,7 @@ import { sb, sesionActual, iniciarSesion, cerrarSesion } from './js/datos.js';
 // El día de trabajo SIEMPRE arranca en hoy; los datos mostrados son los del día anterior.
 const CLAVE_FILTROS = 'bitacora.filtros';
 const filtrosGuardados = () => { try { return JSON.parse(localStorage.getItem(CLAVE_FILTROS)) || {}; } catch { return {}; } };
-const estado = { dia: hoy(), rangoHist: 14, ordenHist: 'orden', rangoStats: '30', tiendaStats: '', filtros: { producto: '', grupo: '', coordinador: '', trafiker: '', q: '', ...filtrosGuardados() } };
+const estado = { dia: hoy(), rangoHist: 14, ordenHist: 'orden', ordenCpr: '', rangoStats: '30', tiendaStats: '', filtros: { producto: '', grupo: '', coordinador: '', trafiker: '', q: '', ...filtrosGuardados() } };
 const vista = document.getElementById('vista');
 
 // ------------------------------------------------------------------ comunes
@@ -98,6 +98,33 @@ function claseCpr(cpr) {
   const u = umbrales();
   return cpr > u.alerta ? 'c-alerta' : cpr >= u.bueno ? 'c-riesgo' : 'c-ok';
 }
+function ordenarPorCpr(lista, getMetrica) {
+  if (!estado.ordenCpr) return lista;
+  const dir = estado.ordenCpr;
+  return [...lista].sort((a, b) => {
+    const ma = getMetrica(a) || {}, mb = getMetrica(b) || {};
+    const ca = cprDe(ma.gasto, ma.mensajes), cb = cprDe(mb.gasto, mb.mensajes);
+    if (dir === 'desc') {
+      const sa = ma.gasto > 0 && !ma.mensajes ? 1 : 0;
+      const sb = mb.gasto > 0 && !mb.mensajes ? 1 : 0;
+      if (sa !== sb) return sb - sa;
+      if (sa) return (mb.gasto || 0) - (ma.gasto || 0);
+      if (ca == null && cb == null) return 0;
+      if (ca == null) return 1;
+      if (cb == null) return -1;
+      return cb - ca;
+    }
+    if (ca == null && cb == null) return 0;
+    if (ca == null) return 1;
+    if (cb == null) return -1;
+    return ca - cb;
+  });
+}
+const thCprHtml = () => {
+  const flecha = estado.ordenCpr === 'desc' ? ' ▼' : estado.ordenCpr === 'asc' ? ' ▲' : '';
+  return `<th class="num ordenable${estado.ordenCpr ? ' activo' : ''}" id="ord-cpr" title="Clic para ordenar por CPR (lista → mayor a menor → menor a mayor)">CPR${flecha}</th>`;
+};
+const rotarOrdenCpr = () => { estado.ordenCpr = estado.ordenCpr === '' ? 'desc' : estado.ordenCpr === 'desc' ? 'asc' : ''; };
 const leyendaSemaforo = () => {
   const u = umbrales();
   return `<span class="leyenda"><span class="c-ok">✔ Muy bueno &lt; ${dinero(u.bueno)}</span>
@@ -188,7 +215,7 @@ async function vBitacora() {
     <div class="tarjeta tabla-wrap">
       ${d.tiendas.length ? `<table>
         <thead><tr><th class="pos">#</th><th>Tienda</th><th class="num">Presupuesto</th><th class="num">Gasto</th><th class="num">Mensajes</th>
-          <th class="num">CPR</th><th>Estado</th><th class="num">vs día ant.</th><th class="num">CPR 7d</th>
+          ${thCprHtml()}<th>Estado</th><th class="num">vs día ant.</th><th class="num">CPR 7d</th>
           <th class="num">Ventas</th><th class="num">Costo/venta</th><th>Cambios de hoy (${fechaCorta(d.dia)})</th></tr></thead>
         <tbody></tbody><tfoot></tfoot></table>`
       : nOcultas ? `<div class="vacio">Las ${nOcultas} tienda(s) filtradas están ocultas (no vienen con actividad en el archivo de ese día). Pulsa <b>Mostrar ocultas (${nOcultas})</b> arriba para verlas.</div>`
@@ -225,7 +252,8 @@ async function vBitacora() {
     </tr>`;
   };
   const pintar = () => {
-    tbody.innerHTML = d.tiendas.map(fila).join('');
+    const listaOrd = ordenarPorCpr(d.tiendas, (t) => t.metrica);
+    tbody.innerHTML = listaOrd.map(fila).join('');
     const tot = d.tiendas.reduce((a, t) => {
       const m = t.metrica || {};
       a.g += m.gasto || 0; a.m += m.mensajes || 0; a.v += m.ventas || 0; a.p += m.presupuesto || 0;
@@ -266,6 +294,13 @@ async function vBitacora() {
     const t = d.tiendas.find((x) => x.id === Number(b.dataset.nota));
     if (await nuevaNota(t, d.dia)) vBitacora();
   });
+  vista.querySelector('#ord-cpr')?.addEventListener('click', () => {
+    rotarOrdenCpr();
+    const th = vista.querySelector('#ord-cpr');
+    th.classList.toggle('activo', Boolean(estado.ordenCpr));
+    th.textContent = `CPR${estado.ordenCpr === 'desc' ? ' ▼' : estado.ordenCpr === 'asc' ? ' ▲' : ''}`;
+    pintar();
+  });
   vista.querySelector('#sync').addEventListener('click', () => sincronizar(d.fecha_datos, vBitacora));
 }
 
@@ -287,6 +322,7 @@ async function vEnVivo() {
     return a;
   }, { g: 0, m: 0, can: 0, car: 0, ent: 0, dev: 0, p: 0, v: 0 });
   const cprGlobal = cprDe(tot.g, tot.m);
+  const filasOrd = ordenarPorCpr(filtradas, (r) => r);
 
   vista.innerHTML = `
     <div class="cabecera">
@@ -307,9 +343,9 @@ async function vEnVivo() {
     <div class="tarjeta tabla-wrap">
       ${filtradas.length ? `<table>
         <thead><tr><th class="pos">#</th><th>Tienda / Línea</th><th class="num">Presupuesto</th><th class="num">Gasto</th>
-          <th class="num">Mensajes</th><th class="num">CPR</th><th>Estado</th>
+          <th class="num">Mensajes</th>${thCprHtml()}<th>Estado</th>
           <th class="num">Cantadas</th><th class="num">Cargadas</th><th class="num">Ent. / Dev.</th><th class="num">Valor ventas</th></tr></thead>
-        <tbody>${filtradas.map((r, i) => {
+        <tbody>${filasOrd.map((r, i) => {
           const cpr = cprDe(r.gasto, r.mensajes);
           const est = estadoCpr({ gasto: r.gasto, mensajes: r.mensajes, cpr });
           const meta = [r.grupo, r.coordinador, r.trafiker, r.bpo].filter(Boolean).join(' · ');
@@ -341,6 +377,7 @@ async function vEnVivo() {
     </div>`;
 
   enlazarFiltros(vEnVivo);
+  vista.querySelector('#ord-cpr')?.addEventListener('click', () => { rotarOrdenCpr(); vEnVivo(); });
   vista.querySelector('#sync-logigho').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const txtOriginal = btn.textContent;
