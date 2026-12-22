@@ -68,10 +68,25 @@ async function leerTasaUsd(): Promise<number> {
 }
 
 async function pedirJson(url: string): Promise<Record<string, unknown>> {
-  const resp = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
-  const txt = await resp.text();
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${txt.slice(0, 180)}`);
-  return JSON.parse(txt);
+  for (let intento = 0; intento < 2; intento++) {
+    try {
+      const resp = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
+      const txt = await resp.text();
+      if (resp.ok) return JSON.parse(txt);
+      if (intento === 0 && (resp.status === 429 || resp.status >= 500)) {
+        await new Promise((r) => setTimeout(r, 450));
+        continue;
+      }
+      throw new Error(`HTTP ${resp.status}: ${txt.slice(0, 180)}`);
+    } catch (e) {
+      if (intento === 0) {
+        await new Promise((r) => setTimeout(r, 450));
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw new Error('Error consultando Pancake');
 }
 
 async function conConcurrencia<T, R>(items: T[], limite: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -128,8 +143,8 @@ async function listarPaginasDeTokens(tokens: string[]): Promise<PaginaPancake[]>
 async function datosHoyPagina(pag: PaginaPancake, since: number, until: number, tasaUsd: number) {
   const qBase = `page_access_token=${encodeURIComponent(pag.pageToken)}&since=${since}&until=${until}`;
   const [resFb, resCamp, resStats] = await Promise.all([
-    pedirJson(`${PANCAKE_PAGE_API}/pages/${encodeURIComponent(pag.id)}/statistics/pages_campaigns?${qBase}&type=facebook`).catch(() => ({})),
-    pedirJson(`${PANCAKE_PAGE_API}/pages/${encodeURIComponent(pag.id)}/statistics/pages_campaigns?${qBase}&type=by_campaign`).catch(() => ({})),
+    pedirJson(`${PANCAKE_PAGE_API}/pages/${encodeURIComponent(pag.id)}/statistics/pages_campaigns?${qBase}&type=facebook`).catch(() => null),
+    pedirJson(`${PANCAKE_PAGE_API}/pages/${encodeURIComponent(pag.id)}/statistics/pages_campaigns?${qBase}&type=by_campaign`).catch(() => null),
     pedirJson(`${PANCAKE_PAGE_API}/pages/${encodeURIComponent(pag.id)}/statistics/pages?${qBase}`).catch(() => null),
   ]);
 
@@ -137,21 +152,18 @@ async function datosHoyPagina(pag: PaginaPancake, since: number, until: number, 
     (r && Array.isArray(r.data) ? r.data : []) as Array<Record<string, unknown>>;
 
   const campList = [...extraerLista(resFb), ...extraerLista(resCamp)];
-  const vistas = new Set<string>();
-  let gasto = 0;
-  let presupuesto = 0;
+  const porCamp = new Map<string, { gasto: number; presupuesto: number }>();
+  let sinIdIdx = 0;
 
   for (const c of campList) {
-    const cid = String(c.id || c.campaign_id || c.ad_id || '').trim();
-    if (cid && vistas.has(cid)) continue;
-    if (cid) vistas.add(cid);
-
+    const cid = String(c.id || c.campaign_id || c.ad_id || '').trim() || `_anon_${sinIdIdx++}`;
     const esUsd = String(c.currency || pag.currency || '').toUpperCase() === 'USD';
     const factor = esUsd ? tasaUsd : 1;
 
     const rawSpend = Number(c.spend ?? c.sum_spend ?? c.total_spend ?? 0);
-    if (Number.isFinite(rawSpend) && rawSpend > 0) gasto += rawSpend * factor;
+    const gastoCamp = Number.isFinite(rawSpend) && rawSpend > 0 ? rawSpend * factor : 0;
 
+    let presCamp = 0;
     const st = String(c.status || c.ad_status || 'ACTIVE').toUpperCase();
     if (st !== 'PAUSED' && st !== 'DELETED' && st !== 'ARCHIVED') {
       const rawDaily = Number(c.daily_budget || 0);
@@ -162,24 +174,37 @@ async function datosHoyPagina(pag: PaginaPancake, since: number, until: number, 
 
       if (Number.isFinite(rawDaily) && rawDaily > 0) {
         const cleanDaily = esUsd && rawDaily > 500 ? rawDaily / 100 : rawDaily;
-        presupuesto += cleanDaily * factor;
+        presCamp = cleanDaily * factor;
       } else if (Number.isFinite(rawLifetime) && rawLifetime > 0) {
         if (diasNombre > 0) {
-          presupuesto += (rawLifetime / diasNombre) * factor;
+          presCamp = (rawLifetime / diasNombre) * factor;
         } else if (c.start_time && (c.stop_time || c.end_time)) {
           const diffDias = Math.max(1, Math.round((Date.parse(String(c.stop_time || c.end_time)) - Date.parse(String(c.start_time))) / 86400000));
-          presupuesto += (rawLifetime / diffDias) * factor;
+          presCamp = (rawLifetime / diffDias) * factor;
         }
       } else {
         let rawBudget = Number(c.budget || 0);
         if (Number.isFinite(rawBudget) && rawBudget > 0) {
           if (esUsd && rawBudget > 500) rawBudget = rawBudget / 100;
           const copVal = rawBudget * factor;
-          if (copVal > 2000000 && diasNombre > 0) presupuesto += copVal / diasNombre;
-          else if (copVal <= 2000000) presupuesto += copVal;
+          if (copVal > 2000000 && diasNombre > 0) presCamp = copVal / diasNombre;
+          else if (copVal <= 2000000) presCamp = copVal;
         }
       }
     }
+
+    const prev = porCamp.get(cid) || { gasto: 0, presupuesto: 0 };
+    porCamp.set(cid, {
+      gasto: Math.max(prev.gasto, gastoCamp),
+      presupuesto: Math.max(prev.presupuesto, presCamp),
+    });
+  }
+
+  let gasto = 0;
+  let presupuesto = 0;
+  for (const v of porCamp.values()) {
+    gasto += v.gasto;
+    presupuesto += v.presupuesto;
   }
 
   let mensajes: number | null = null;
@@ -199,8 +224,26 @@ async function datosHoyPagina(pag: PaginaPancake, since: number, until: number, 
     mensajes = Math.round(crmNew > 0 ? crmNew : crmInter);
   }
 
+  // Respaldo: si pages_campaigns dio $0 pero hay presupuesto o mensajes, consultar statistics/ads
+  let resAds: Record<string, unknown> | null = null;
+  if (gasto === 0 && (presupuesto > 0 || (mensajes ?? 0) > 0)) {
+    resAds = await pedirJson(`${PANCAKE_PAGE_API}/pages/${encodeURIComponent(pag.id)}/statistics/ads?${qBase}&type=by_id`).catch(() => null);
+    const adsList = extraerLista(resAds);
+    const adsVistos = new Set<string>();
+    for (const ad of adsList) {
+      const aid = String(ad.ad_id || ad.id || '').trim();
+      if (aid && adsVistos.has(aid)) continue;
+      if (aid) adsVistos.add(aid);
+      const esUsd = String(ad.currency || pag.currency || '').toUpperCase() === 'USD';
+      const rawSpend = Number(ad.spend ?? ad.sum_spend ?? ad.total_spend ?? 0);
+      if (Number.isFinite(rawSpend) && rawSpend > 0) gasto += rawSpend * (esUsd ? tasaUsd : 1);
+    }
+  }
+
+  const campOk = Boolean(resFb || resCamp || resAds);
   return {
-    gasto: Math.round(gasto * 100) / 100,
+    gasto: campOk ? Math.round(gasto * 100) / 100 : null,
+    campOk,
     presupuesto: presupuesto > 0 ? Math.round(presupuesto * 100) / 100 : null,
     mensajes,
   };
@@ -219,7 +262,7 @@ async function sincronizarPancakeHoy() {
   const tasaUsd = await leerTasaUsd();
 
   const paginas = await listarPaginasDeTokens(tokens);
-  const resultados = new Map<string, { pag: PaginaPancake; gasto: number; presupuesto: number | null; mensajes: number | null }>();
+  const resultados = new Map<string, { pag: PaginaPancake; gasto: number | null; campOk: boolean; presupuesto: number | null; mensajes: number | null }>();
 
   // Pool asíncrono de 15 páginas en paralelo (sin esperar a la más lenta de un lote fijo)
   const salidas = await conConcurrencia(paginas, 15, async (pag) => {
@@ -269,7 +312,7 @@ async function sincronizarPancakeHoy() {
         producto: existente.producto ?? tienda?.producto ?? null,
         bpo: existente.bpo ?? tienda?.bpo ?? null,
         presupuesto: info.presupuesto ?? existente.presupuesto,
-        gasto: info.gasto,
+        gasto: info.gasto !== null ? info.gasto : Number(existente.gasto || 0),
         mensajes: info.mensajes !== null ? info.mensajes : (existente.mensajes ?? 0),
         cantadas: existente.cantadas ?? 0,
         cargadas: existente.cargadas ?? 0,
@@ -279,7 +322,7 @@ async function sincronizarPancakeHoy() {
         valor_ventas: existente.valor_ventas ?? 0,
         actualizado_en: ahoraIso,
       });
-    } else if (tienda || info.gasto > 0 || (info.mensajes ?? 0) > 0) {
+    } else if (tienda || (info.gasto ?? 0) > 0 || (info.mensajes ?? 0) > 0) {
       creadas++;
       upserts.push({
         fecha: hoy,
@@ -293,7 +336,7 @@ async function sincronizarPancakeHoy() {
         producto: tienda?.producto ?? null,
         bpo: tienda?.bpo ?? null,
         presupuesto: info.presupuesto,
-        gasto: info.gasto,
+        gasto: info.gasto ?? 0,
         mensajes: info.mensajes ?? 0,
         cantadas: 0,
         cargadas: 0,
