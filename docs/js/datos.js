@@ -272,7 +272,7 @@ ruta('POST', '/api/metricas/importar', async ({ body }) => {
 
 // ---- Notas de cambios
 ruta('GET', '/api/notas', async ({ q }) => {
-  let c = sb.from('notas_cambios').select('*, tiendas(nombre)').order('fecha', { ascending: false }).order('creado_en', { ascending: false }).limit(1000);
+  let c = sb.from('notas_cambios').select('*, tiendas(nombre)').order('creado_en', { ascending: false }).limit(1000);
   if (esFecha(q.desde)) c = c.gte('fecha', q.desde);
   if (esFecha(q.hasta)) c = c.lte('fecha', q.hasta);
   if (q.tienda_id) c = c.eq('tienda_id', Number(q.tienda_id));
