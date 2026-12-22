@@ -7,8 +7,20 @@ import { sb, sesionActual, iniciarSesion, cerrarSesion } from './js/datos.js';
 
 // El día de trabajo SIEMPRE arranca en hoy; los datos mostrados son los del día anterior.
 const CLAVE_FILTROS = 'bitacora.filtros';
-const filtrosGuardados = () => { try { return JSON.parse(localStorage.getItem(CLAVE_FILTROS)) || {}; } catch { return {}; } };
-const estado = { dia: hoy(), rangoHist: 14, ordenHist: 'orden', ordenTabla: { col: '', dir: '' }, rangoStats: '30', tiendaStats: '', filtros: { producto: '', grupo: '', coordinador: '', trafiker: '', q: '', ...filtrosGuardados() } };
+const arrFiltro = (v) => (Array.isArray(v) ? v.filter(Boolean) : v ? [String(v)] : []);
+const filtrosGuardados = () => {
+  try {
+    const g = JSON.parse(localStorage.getItem(CLAVE_FILTROS)) || {};
+    return {
+      producto: arrFiltro(g.producto),
+      grupo: arrFiltro(g.grupo),
+      coordinador: arrFiltro(g.coordinador),
+      trafiker: arrFiltro(g.trafiker),
+      q: typeof g.q === 'string' ? g.q : '',
+    };
+  } catch { return {}; }
+};
+const estado = { dia: hoy(), rangoHist: 14, ordenHist: 'orden', ordenTabla: { col: '', dir: '' }, rangoStats: '30', tiendaStats: '', filtroAbierto: '', filtros: { producto: [], grupo: [], coordinador: [], trafiker: [], q: '', ...filtrosGuardados() } };
 const vista = document.getElementById('vista');
 
 // ------------------------------------------------------------------ comunes
@@ -32,13 +44,29 @@ const etiquetaProducto = (t) => (t?.producto ? ` <span class="producto" title="P
 const productos = new Map();
 const cargarProductos = async () => { try { for (const t of await api('GET', '/api/tiendas')) productos.set(t.id, t.producto); } catch { /* sin etiqueta */ } };
 const etiquetaProductoId = (id) => etiquetaProducto({ producto: productos.get(id) });
-const hayFiltros = () => Object.values(estado.filtros).some(Boolean);
+const hayFiltros = () => ATRIBUTOS_FILTRO.some((k) => arrFiltro(estado.filtros[k]).length > 0) || Boolean(estado.filtros.q);
 function filtrosTiendas(tiendas) {
   const sel = (campo, etiqueta) => {
-    const valores = [...new Set([...tiendas.map((t) => t[campo]), estado.filtros[campo]].filter(Boolean))].sort();
+    const elegidos = arrFiltro(estado.filtros[campo]);
+    // Opciones dinámicas: filtra tiendas según los OTROS filtros activos (+ elegidos para poder desmarcarlos)
+    const compatibles = tiendas.filter((t) => ATRIBUTOS_FILTRO.every((k) => {
+      if (k === campo) return true;
+      const s = arrFiltro(estado.filtros[k]);
+      return !s.length || s.includes(t[k]);
+    }));
+    const valores = [...new Set([...compatibles.map((t) => t[campo]), ...elegidos].filter(Boolean))].sort();
     if (!valores.length) return '';
-    return `<select data-filtro="${campo}" title="${etiqueta}"><option value="">${etiqueta}: todos</option>
-      ${valores.map((v) => `<option value="${esc(v)}" ${estado.filtros[campo] === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
+    const abierto = estado.filtroAbierto === campo;
+    const titulo = elegidos.length === 0 ? `${etiqueta}: todos`
+      : elegidos.length === 1 ? `${etiqueta}: ${elegidos[0]}`
+      : `${etiqueta} (${elegidos.length})`;
+    return `<div class="filtro-multi" data-filtro-wrap="${campo}">
+      <button type="button" class="filtro-btn${elegidos.length ? ' activo' : ''}" data-filtro-btn="${campo}" aria-expanded="${abierto}">${esc(titulo)} <span class="muted">▾</span></button>
+      <div class="filtro-menu" ${abierto ? '' : 'hidden'}>
+        <div class="filtro-top"><span>${esc(etiqueta)}</span>${elegidos.length ? `<button type="button" class="mini" data-filtro-limpiar="${campo}">Limpiar</button>` : '<span>Multi</span>'}</div>
+        ${valores.map((v) => `<label class="filtro-opcion"><input type="checkbox" data-filtro-chk="${campo}" value="${esc(v)}" ${elegidos.includes(v) ? 'checked' : ''}><span>${esc(v)}</span></label>`).join('')}
+      </div>
+    </div>`;
   };
   return `<span class="filtros-grupo"><input type="search" data-busca placeholder="Buscar…" value="${esc(estado.filtros.q)}" title="Busca por tienda (y por el texto de cada sección)">
     ${sel('producto', 'Producto')}${sel('grupo', 'Grupo')}${sel('coordinador', 'Coordinador')}${sel('trafiker', 'Trafiker')}
@@ -47,7 +75,7 @@ function filtrosTiendas(tiendas) {
 // ¿La tienda cumple los filtros? "texto" es texto extra de la fila donde también puede coincidir la búsqueda.
 function pasaFiltro(t, texto = '') {
   const f = estado.filtros;
-  if (!ATRIBUTOS_FILTRO.every((k) => !f[k] || t[k] === f[k])) return false;
+  if (!ATRIBUTOS_FILTRO.every((k) => { const s = arrFiltro(f[k]); return !s.length || s.includes(t[k]); })) return false;
   const q = sinTildes(f.q).trim();
   return !q || sinTildes(t.nombre).includes(q) || sinTildes(texto).includes(q);
 }
@@ -57,13 +85,67 @@ function pasaFiltroId(mapa, id, texto = '') {
   if (t) return pasaFiltro(t, texto);
   const f = estado.filtros;
   const q = sinTildes(f.q).trim();
-  return ATRIBUTOS_FILTRO.every((k) => !f[k]) && (!q || sinTildes(texto).includes(q));
+  return ATRIBUTOS_FILTRO.every((k) => !arrFiltro(f[k]).length) && (!q || sinTildes(texto).includes(q));
 }
 const mapaTiendas = (tiendas) => new Map(tiendas.map((t) => [t.id, t]));
+let _filtrosDocEnlazado = false;
 function enlazarFiltros(recargar) {
-  const cambiar = () => { localStorage.setItem(CLAVE_FILTROS, JSON.stringify(estado.filtros)); recargar(); };
-  vista.querySelectorAll('[data-filtro]').forEach((s) => s.addEventListener('change', () => { estado.filtros[s.dataset.filtro] = s.value; cambiar(); }));
-  vista.querySelector('[data-quitar-filtros]')?.addEventListener('click', () => { for (const k of Object.keys(estado.filtros)) estado.filtros[k] = ''; cambiar(); });
+  const guardar = () => localStorage.setItem(CLAVE_FILTROS, JSON.stringify(estado.filtros));
+  const cambiar = () => { guardar(); recargar(); };
+
+  if (!_filtrosDocEnlazado) {
+    _filtrosDocEnlazado = true;
+    document.addEventListener('click', (e) => {
+      if (!estado.filtroAbierto || e.target.closest('.filtro-multi')) return;
+      estado.filtroAbierto = '';
+      document.querySelectorAll('.filtro-menu').forEach((m) => { m.hidden = true; });
+      document.querySelectorAll('[data-filtro-btn]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && estado.filtroAbierto) {
+        estado.filtroAbierto = '';
+        document.querySelectorAll('.filtro-menu').forEach((m) => { m.hidden = true; });
+        document.querySelectorAll('[data-filtro-btn]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+      }
+    });
+  }
+
+  vista.querySelectorAll('[data-filtro-btn]').forEach((b) => b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const campo = b.dataset.filtroBtn;
+    const abrir = estado.filtroAbierto !== campo;
+    estado.filtroAbierto = abrir ? campo : '';
+    vista.querySelectorAll('[data-filtro-wrap]').forEach((w) => {
+      const es = w.dataset.filtroWrap === estado.filtroAbierto;
+      w.querySelector('.filtro-menu').hidden = !es;
+      w.querySelector('[data-filtro-btn]').setAttribute('aria-expanded', String(es));
+    });
+  }));
+
+  vista.querySelectorAll('[data-filtro-chk]').forEach((chk) => chk.addEventListener('change', () => {
+    const campo = chk.dataset.filtroChk;
+    const actuales = new Set(arrFiltro(estado.filtros[campo]));
+    if (chk.checked) actuales.add(chk.value);
+    else actuales.delete(chk.value);
+    estado.filtros[campo] = [...actuales];
+    estado.filtroAbierto = campo;
+    cambiar();
+  }));
+
+  vista.querySelectorAll('[data-filtro-limpiar]').forEach((b) => b.addEventListener('click', () => {
+    const campo = b.dataset.filtroLimpiar;
+    estado.filtros[campo] = [];
+    estado.filtroAbierto = campo;
+    cambiar();
+  }));
+
+  vista.querySelector('[data-quitar-filtros]')?.addEventListener('click', () => {
+    for (const k of ATRIBUTOS_FILTRO) estado.filtros[k] = [];
+    estado.filtros.q = '';
+    estado.filtroAbierto = '';
+    cambiar();
+  });
+
   const caja = vista.querySelector('[data-busca]');
   if (!caja) return;
   if (estado.enfocarBusqueda) { estado.enfocarBusqueda = false; caja.focus(); caja.setSelectionRange(caja.value.length, caja.value.length); }
