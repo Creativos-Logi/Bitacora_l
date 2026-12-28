@@ -78,9 +78,10 @@ export const TIPOS_NOTA = {
   creativo: 'Creativo / anuncio',
   publico: 'Público / segmentación',
   monitoreo: 'Monitoreo',
+  rechazo_meta: 'Rechazo Meta',
   otro: 'Otro',
 };
 export const ICONOS_NOTA = {
   campana_nueva: '🆕', conjunto_nuevo: '🧩', modificacion: '✏️', presupuesto: '💰', pausa: '⏸️',
-  activacion: '▶️', creativo: '🎨', publico: '🎯', monitoreo: '⚠️', otro: '📝',
+  activacion: '▶️', creativo: '🎨', publico: '🎯', monitoreo: '⚠️', rechazo_meta: '🚨', otro: '📝',
 };
