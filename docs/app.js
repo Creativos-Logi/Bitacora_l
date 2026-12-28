@@ -299,6 +299,7 @@ async function vBitacora() {
         ${nOcultas ? `<button id="ocultas" title="Tiendas que no vienen en el archivo de ese día o están desactivadas">${estado.verOcultas ? 'Ocultar' : 'Mostrar'} ocultas (${nOcultas})</button>` : ''}
         <button id="sync" title="Traer datos de Meta / Pancake / ventas">⟳ Actualizar datos</button></div>
     </div>
+    ${d.tiendas.length ? '<div class="kpis" id="kpis-bitacora"></div>' : ''}
     <div class="tarjeta tabla-wrap">
       ${d.tiendas.length ? `<table>
         <thead><tr><th class="pos">#</th><th>Tienda</th>${thOrd('presupuesto', 'Presupuesto')}${thOrd('gasto', 'Gasto')}${thOrd('mensajes', 'Mensajes')}
@@ -313,6 +314,7 @@ async function vBitacora() {
   vista.querySelector('#ocultas')?.addEventListener('click', () => { estado.verOcultas = !estado.verOcultas; vBitacora(); });
   if (!d.tiendas.length) return;
 
+  const kpisEl = vista.querySelector('#kpis-bitacora');
   const tbody = vista.querySelector('tbody');
   const tfoot = vista.querySelector('tfoot');
   const fila = (t, i) => {
@@ -355,10 +357,24 @@ async function vBitacora() {
     const tot = d.tiendas.reduce((a, t) => {
       const m = t.metrica || {};
       a.g += m.gasto || 0; a.m += m.mensajes || 0; a.v += m.ventas || 0; a.p += m.presupuesto || 0;
+      a.can += m.cantadas || 0; a.car += m.cargadas || 0;
       return a;
-    }, { g: 0, m: 0, v: 0, p: 0 });
+    }, { g: 0, m: 0, v: 0, p: 0, can: 0, car: 0 });
+    const cprTot = cprDe(tot.g, tot.m);
+    if (kpisEl) {
+      const usoP = tot.p ? `${Math.round(tot.g / tot.p * 100)}% del presupuesto` : '—';
+      const convTxt = tot.v && tot.m ? `Conv. ${(tot.v / tot.m * 100).toFixed(1)}%` : '—';
+      const cvTot = tot.v ? `Costo/venta ${dinero(tot.g / tot.v)}` : '—';
+      const detV = tot.can || tot.car ? `cant: ${entero(tot.can)} · carg: ${entero(tot.car)}` : '—';
+      kpisEl.innerHTML = `
+        <div class="kpi"><div class="etq">Presupuesto</div><div class="valor">${tot.p ? dinero(tot.p) : '—'}</div><div class="det muted">${d.tiendas.length} tienda(s)</div></div>
+        <div class="kpi"><div class="etq">Gasto total</div><div class="valor">${dinero(tot.g)}</div><div class="det muted">${usoP}</div></div>
+        <div class="kpi"><div class="etq">Mensajes</div><div class="valor">${entero(tot.m)}</div><div class="det muted">${convTxt}</div></div>
+        <div class="kpi"><div class="etq">CPR global</div><div class="valor ${claseCpr(cprTot)}">${dinero(cprTot)}</div><div class="det muted">${cvTot}</div></div>
+        <div class="kpi"><div class="etq">Ventas</div><div class="valor">${entero(tot.v)}</div><div class="det muted">${detV}</div></div>`;
+    }
     tfoot.innerHTML = `<tr><td></td><td>Total (${d.tiendas.length})</td><td class="num">${tot.p ? dinero(tot.p) : ''}</td><td class="num">${dinero(tot.g)}</td><td class="num">${entero(tot.m)}</td>
-      <td class="num">${dinero(cprDe(tot.g, tot.m))}</td><td colspan="3"></td><td class="num">${entero(tot.v)}</td>
+      <td class="num">${dinero(cprTot)}</td><td colspan="3"></td><td class="num">${entero(tot.v)}</td>
       <td class="num">${tot.v ? dinero(tot.g / tot.v) : '—'}</td><td></td></tr>`;
   };
   pintar();
