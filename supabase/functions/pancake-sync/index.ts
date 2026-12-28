@@ -153,12 +153,32 @@ async function datosHoyPagina(pag: PaginaPancake, since: number, until: number, 
 
   const sumarLista = (lista: Array<Record<string, unknown>>) => {
     const vistos = new Set<string>();
-    let g = 0;
-    let p = 0;
+    const unicas: Array<Record<string, unknown>> = [];
     for (const c of lista) {
       const claveCamp = String(c.campaign_id || c.id || c.name || c.campaign_name || '').trim();
       if (claveCamp && vistos.has(claveCamp)) continue;
       if (claveCamp) vistos.add(claveCamp);
+      unicas.push(c);
+    }
+
+    // Excluir cuentas publicitarias sin entrega hoy ($0 gasto, 0 impresiones/resultados) cuando otra cuenta de la página sí está entregando
+    const cuentasConEntrega = new Set<string>();
+    for (const c of unicas) {
+      const accId = String(c.account_id || c.ad_account_id || '').trim();
+      if (!accId) continue;
+      const sp = Number(c.spend ?? c.sum_spend ?? c.total_spend ?? 0);
+      const imp = Number(c.impressions ?? c.sum_impressions ?? c.total_impressions ?? 0);
+      const res = Number(c.results ?? c.messaging_conversation_started_7d ?? c.conversations ?? 0);
+      if ((Number.isFinite(sp) && sp > 0) || (Number.isFinite(imp) && imp > 0) || (Number.isFinite(res) && res > 0)) {
+        cuentasConEntrega.add(accId);
+      }
+    }
+
+    let g = 0;
+    let p = 0;
+    for (const c of unicas) {
+      const accId = String(c.account_id || c.ad_account_id || '').trim();
+      if (cuentasConEntrega.size > 0 && accId && !cuentasConEntrega.has(accId)) continue;
 
       const esUsd = String(c.currency || pag.currency || '').toUpperCase() === 'USD';
       const factor = esUsd ? tasaUsd : 1;
