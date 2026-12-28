@@ -144,7 +144,7 @@ async function datosHoyPagina(pag: PaginaPancake, since: number, until: number, 
   const qBase = `page_access_token=${encodeURIComponent(pag.pageToken)}&since=${since}&until=${until}`;
   const [resFb, resCamp, resStats] = await Promise.all([
     pedirJson(`${PANCAKE_PAGE_API}/pages/${encodeURIComponent(pag.id)}/statistics/pages_campaigns?${qBase}&type=facebook`).catch(() => null),
-    pedirJson(`${PANCAKE_PAGE_API}/pages/${encodeURIComponent(pag.id)}/statistics/pages_campaigns?${qBase}&type=by_campaign`).catch(() => null),
+    pedirJson(`${PANCAKE_PAGE_API}/pages/${encodeURIComponent(pag.id)}/statistics/pages_campaigns?${qBase}&type=by_id`).catch(() => null),
     pedirJson(`${PANCAKE_PAGE_API}/pages/${encodeURIComponent(pag.id)}/statistics/pages?${qBase}`).catch(() => null),
   ]);
 
@@ -201,7 +201,7 @@ async function datosHoyPagina(pag: PaginaPancake, since: number, until: number, 
   const fbRes = sumarLista(extraerLista(resFb));
   const campRes = sumarLista(extraerLista(resCamp));
   let gasto = Math.max(fbRes.gasto, campRes.gasto);
-  const presupuesto = Math.max(fbRes.presupuesto, campRes.presupuesto);
+  const presupuesto = fbRes.presupuesto > 0 ? fbRes.presupuesto : campRes.presupuesto;
 
   let mensajes: number | null = null;
   if (resStats) {
