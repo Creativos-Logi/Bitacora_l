@@ -151,61 +151,57 @@ async function datosHoyPagina(pag: PaginaPancake, since: number, until: number, 
   const extraerLista = (r: Record<string, unknown> | null) =>
     (r && Array.isArray(r.data) ? r.data : []) as Array<Record<string, unknown>>;
 
-  const campList = [...extraerLista(resFb), ...extraerLista(resCamp)];
-  const porCamp = new Map<string, { gasto: number; presupuesto: number }>();
-  let sinIdIdx = 0;
+  const sumarLista = (lista: Array<Record<string, unknown>>) => {
+    const vistos = new Set<string>();
+    let g = 0;
+    let p = 0;
+    for (const c of lista) {
+      const claveCamp = String(c.campaign_id || c.id || c.name || c.campaign_name || '').trim();
+      if (claveCamp && vistos.has(claveCamp)) continue;
+      if (claveCamp) vistos.add(claveCamp);
 
-  for (const c of campList) {
-    const cid = String(c.id || c.campaign_id || c.ad_id || '').trim() || `_anon_${sinIdIdx++}`;
-    const esUsd = String(c.currency || pag.currency || '').toUpperCase() === 'USD';
-    const factor = esUsd ? tasaUsd : 1;
+      const esUsd = String(c.currency || pag.currency || '').toUpperCase() === 'USD';
+      const factor = esUsd ? tasaUsd : 1;
 
-    const rawSpend = Number(c.spend ?? c.sum_spend ?? c.total_spend ?? 0);
-    const gastoCamp = Number.isFinite(rawSpend) && rawSpend > 0 ? rawSpend * factor : 0;
+      const rawSpend = Number(c.spend ?? c.sum_spend ?? c.total_spend ?? 0);
+      if (Number.isFinite(rawSpend) && rawSpend > 0) g += rawSpend * factor;
 
-    let presCamp = 0;
-    const st = String(c.status || c.ad_status || 'ACTIVE').toUpperCase();
-    if (st !== 'PAUSED' && st !== 'DELETED' && st !== 'ARCHIVED') {
-      const rawDaily = Number(c.daily_budget || 0);
-      const rawLifetime = Number(c.lifetime_budget || 0);
-      const nombreCamp = String(c.name || c.campaign_name || '');
-      const mDias = nombreCamp.match(/(?:^|[^a-z0-9])(\d+)\s*d(?:ias|ías)?(?:[^a-z0-9]|$)/i);
-      const diasNombre = mDias ? Number(mDias[1]) : 0;
+      const st = String(c.status || c.ad_status || 'ACTIVE').toUpperCase();
+      if (st !== 'PAUSED' && st !== 'DELETED' && st !== 'ARCHIVED') {
+        const rawDaily = Number(c.daily_budget || 0);
+        const rawLifetime = Number(c.lifetime_budget || 0);
+        const nombreCamp = String(c.name || c.campaign_name || '');
+        const mDias = nombreCamp.match(/(?:^|[^a-z0-9])(\d+)\s*d(?:ias|ías)?(?:[^a-z0-9]|$)/i);
+        const diasNombre = mDias ? Number(mDias[1]) : 0;
 
-      if (Number.isFinite(rawDaily) && rawDaily > 0) {
-        const cleanDaily = esUsd && rawDaily > 500 ? rawDaily / 100 : rawDaily;
-        presCamp = cleanDaily * factor;
-      } else if (Number.isFinite(rawLifetime) && rawLifetime > 0) {
-        if (diasNombre > 0) {
-          presCamp = (rawLifetime / diasNombre) * factor;
-        } else if (c.start_time && (c.stop_time || c.end_time)) {
-          const diffDias = Math.max(1, Math.round((Date.parse(String(c.stop_time || c.end_time)) - Date.parse(String(c.start_time))) / 86400000));
-          presCamp = (rawLifetime / diffDias) * factor;
-        }
-      } else {
-        let rawBudget = Number(c.budget || 0);
-        if (Number.isFinite(rawBudget) && rawBudget > 0) {
-          if (esUsd && rawBudget > 500) rawBudget = rawBudget / 100;
-          const copVal = rawBudget * factor;
-          if (copVal > 2000000 && diasNombre > 0) presCamp = copVal / diasNombre;
-          else if (copVal <= 2000000) presCamp = copVal;
+        if (Number.isFinite(rawDaily) && rawDaily > 0) {
+          const cleanDaily = esUsd && rawDaily > 500 ? rawDaily / 100 : rawDaily;
+          p += cleanDaily * factor;
+        } else if (Number.isFinite(rawLifetime) && rawLifetime > 0) {
+          if (diasNombre > 0) {
+            p += (rawLifetime / diasNombre) * factor;
+          } else if (c.start_time && (c.stop_time || c.end_time)) {
+            const diffDias = Math.max(1, Math.round((Date.parse(String(c.stop_time || c.end_time)) - Date.parse(String(c.start_time))) / 86400000));
+            p += (rawLifetime / diffDias) * factor;
+          }
+        } else {
+          let rawBudget = Number(c.budget || 0);
+          if (Number.isFinite(rawBudget) && rawBudget > 0) {
+            if (esUsd && rawBudget > 500) rawBudget = rawBudget / 100;
+            const copVal = rawBudget * factor;
+            if (copVal > 2000000 && diasNombre > 0) p += copVal / diasNombre;
+            else if (copVal <= 2000000) p += copVal;
+          }
         }
       }
     }
+    return { gasto: g, presupuesto: p };
+  };
 
-    const prev = porCamp.get(cid) || { gasto: 0, presupuesto: 0 };
-    porCamp.set(cid, {
-      gasto: Math.max(prev.gasto, gastoCamp),
-      presupuesto: Math.max(prev.presupuesto, presCamp),
-    });
-  }
-
-  let gasto = 0;
-  let presupuesto = 0;
-  for (const v of porCamp.values()) {
-    gasto += v.gasto;
-    presupuesto += v.presupuesto;
-  }
+  const fbRes = sumarLista(extraerLista(resFb));
+  const campRes = sumarLista(extraerLista(resCamp));
+  let gasto = Math.max(fbRes.gasto, campRes.gasto);
+  const presupuesto = Math.max(fbRes.presupuesto, campRes.presupuesto);
 
   let mensajes: number | null = null;
   if (resStats) {
