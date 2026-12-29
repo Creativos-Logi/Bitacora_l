@@ -22,6 +22,10 @@ const filtrosGuardados = () => {
 };
 const estado = { dia: hoy(), rangoHist: 14, ordenHist: 'orden', ordenTabla: { col: '', dir: '' }, rangoStats: '30', tiendaStats: '', filtroAbierto: '', filtros: { producto: [], grupo: [], coordinador: [], trafiker: [], q: '', ...filtrosGuardados() } };
 const vista = document.getElementById('vista');
+vista.addEventListener('click', (e) => {
+  const btn = e.target.closest('.aviso-cerrar');
+  if (btn) btn.closest('.aviso-banner')?.remove();
+});
 
 // ------------------------------------------------------------------ comunes
 const opcionesTipo = (sel = '') => Object.entries(TIPOS_NOTA)
@@ -41,7 +45,7 @@ const ATRIBUTOS_FILTRO = ['producto', 'grupo', 'coordinador', 'trafiker'];
 // Tipo de tienda (columna "producto" del archivo de Drive: CAMISETAS, PIJAMAS…) como etiqueta pequeña junto al nombre
 const etiquetaProducto = (t) => (t?.producto ? ` <span class="producto" title="Producto">${esc(t.producto)}</span>` : '');
 const usaCantadas = (m) => Boolean(m && (m.cantadas != null || m.cargadas != null) && !(Number(m.cargadas) > 0) && Number(m.cantadas || 0) > 0);
-const bannerSinCargadas = (txt) => (txt ? `<div class="aviso-banner">⚠️ <span>${esc(txt)}</span></div>` : '');
+const bannerSinCargadas = (txt) => (txt ? `<div class="aviso-banner">⚠️ <span>${esc(txt)}</span><button type="button" class="aviso-cerrar" aria-label="Cerrar advertencia" title="Cerrar advertencia">✕</button></div>` : '');
 const tagCant = (titulo = 'No hubo ventas cargadas: calculado con ventas cantadas') => `<span class="tag-cant" title="${esc(titulo)}">cant.</span>`;
 // Producto de cada tienda por id, para las filas que solo traen tienda_id (se refresca en cada cambio de sección)
 const productos = new Map();
