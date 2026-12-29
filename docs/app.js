@@ -40,6 +40,9 @@ const sinTildes = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036
 const ATRIBUTOS_FILTRO = ['producto', 'grupo', 'coordinador', 'trafiker'];
 // Tipo de tienda (columna "producto" del archivo de Drive: CAMISETAS, PIJAMAS…) como etiqueta pequeña junto al nombre
 const etiquetaProducto = (t) => (t?.producto ? ` <span class="producto" title="Producto">${esc(t.producto)}</span>` : '');
+const usaCantadas = (m) => Boolean(m && (m.cantadas != null || m.cargadas != null) && !(Number(m.cargadas) > 0) && Number(m.cantadas || 0) > 0);
+const bannerSinCargadas = (txt) => (txt ? `<div class="aviso-banner">⚠️ <span>${esc(txt)}</span></div>` : '');
+const tagCant = (titulo = 'No hubo ventas cargadas: calculado con ventas cantadas') => `<span class="tag-cant" title="${esc(titulo)}">cant.</span>`;
 // Producto de cada tienda por id, para las filas que solo traen tienda_id (se refresca en cada cambio de sección)
 const productos = new Map();
 const cargarProductos = async () => { try { for (const t of await api('GET', '/api/tiendas')) productos.set(t.id, t.producto); } catch { /* sin etiqueta */ } };
@@ -299,7 +302,7 @@ async function vBitacora() {
         ${nOcultas ? `<button id="ocultas" title="Tiendas que no vienen en el archivo de ese día o están desactivadas">${estado.verOcultas ? 'Ocultar' : 'Mostrar'} ocultas (${nOcultas})</button>` : ''}
         <button id="sync" title="Traer datos de Meta / Pancake / ventas">⟳ Actualizar datos</button></div>
     </div>
-    ${d.tiendas.length ? '<div class="kpis" id="kpis-bitacora"></div>' : ''}
+    ${d.tiendas.length ? '<div id="aviso-cargadas"></div><div class="kpis" id="kpis-bitacora"></div>' : ''}
     <div class="tarjeta tabla-wrap">
       ${d.tiendas.length ? `<table>
         <thead><tr><th class="pos">#</th><th>Tienda</th>${thOrd('presupuesto', 'Presupuesto')}${thOrd('gasto', 'Gasto')}${thOrd('mensajes', 'Mensajes')}
@@ -334,8 +337,8 @@ async function vBitacora() {
       <td><span class="estado ${est.clase}">${est.texto}</span></td>
       <td class="num ${delta > 0 ? 'delta-mal' : delta < 0 ? 'delta-bien' : ''}">${delta == null ? '—' : `${delta > 0 ? '▲' : '▼'} ${pct(delta)}`}</td>
       <td class="num muted">${dinero(t.cpr_prom7)}</td>
-      <td class="num">${celda('ventas', m.ventas)}${m.cantadas != null || m.cargadas != null ? `<div class="muted pequeño">cant: ${entero(m.cantadas ?? 0)} · carg: ${entero(m.cargadas ?? 0)}</div>` : ''}</td>
-      <td class="num">${m.ventas > 0 ? dinero(m.gasto / m.ventas) : '—'}</td>
+      <td class="num">${celda('ventas', m.ventas)}${m.cantadas != null || m.cargadas != null ? (usaCantadas(m) ? `<div class="pequeño aviso-texto" title="No hubo ventas cargadas: se muestra con ventas cantadas">⚠️ sin cargadas · cant: ${entero(m.cantadas ?? 0)}</div>` : `<div class="muted pequeño">cant: ${entero(m.cantadas ?? 0)} · carg: ${entero(m.cargadas ?? 0)}</div>`) : ''}</td>
+      <td class="num">${m.ventas > 0 ? `${dinero(m.gasto / m.ventas)}${usaCantadas(m) ? tagCant() : ''}` : '—'}</td>
       <td class="notas-celda"><button class="mini" data-nota="${t.id}">+ Nota</button>
         ${t.notas.length ? notasHtml(t.notas) : ''}</td>
     </tr>`;
@@ -358,14 +361,25 @@ async function vBitacora() {
       const m = t.metrica || {};
       a.g += m.gasto || 0; a.m += m.mensajes || 0; a.v += m.ventas || 0; a.p += m.presupuesto || 0;
       a.can += m.cantadas || 0; a.car += m.cargadas || 0;
+      if (m.cantadas != null || m.cargadas != null) a.logi++;
+      if (usaCantadas(m)) a.sinCar++;
       return a;
-    }, { g: 0, m: 0, v: 0, p: 0, can: 0, car: 0 });
+    }, { g: 0, m: 0, v: 0, p: 0, can: 0, car: 0, logi: 0, sinCar: 0 });
     const cprTot = cprDe(tot.g, tot.m);
+    const todoSinCar = tot.logi > 0 && tot.car === 0 && (tot.can > 0 || tot.v > 0);
+    const avisoEl = vista.querySelector('#aviso-cargadas');
+    if (avisoEl) {
+      avisoEl.innerHTML = todoSinCar
+        ? bannerSinCargadas('No hubo ventas cargadas este día; las ventas y el costo/venta se muestran con ventas cantadas.')
+        : tot.sinCar > 0
+          ? bannerSinCargadas(`${tot.sinCar} tienda(s) no tuvieron ventas cargadas este día y se muestran con ventas cantadas.`)
+          : '';
+    }
     if (kpisEl) {
       const usoP = tot.p ? `${Math.round(tot.g / tot.p * 100)}% del presupuesto` : '—';
       const convTxt = tot.v && tot.m ? `Conv. ${(tot.v / tot.m * 100).toFixed(1)}%` : '—';
-      const cvTot = tot.v ? `Costo/venta ${dinero(tot.g / tot.v)}` : '—';
-      const detV = tot.can || tot.car ? `cant: ${entero(tot.can)} · carg: ${entero(tot.car)}` : '—';
+      const cvTot = tot.v ? `Costo/venta ${dinero(tot.g / tot.v)}${todoSinCar ? ' (cantadas)' : ''}` : '—';
+      const detV = tot.can || tot.car ? (todoSinCar ? `<span class="aviso-texto">⚠️ Sin cargadas · usa cant: ${entero(tot.can)}</span>` : `cant: ${entero(tot.can)} · carg: ${entero(tot.car)}`) : '—';
       kpisEl.innerHTML = `
         <div class="kpi"><div class="etq">Presupuesto</div><div class="valor">${tot.p ? dinero(tot.p) : '—'}</div><div class="det muted">${d.tiendas.length} tienda(s)</div></div>
         <div class="kpi"><div class="etq">Gasto total</div><div class="valor">${dinero(tot.g)}</div><div class="det muted">${usoP}</div></div>
@@ -375,7 +389,7 @@ async function vBitacora() {
     }
     tfoot.innerHTML = `<tr><td></td><td>Total (${d.tiendas.length})</td><td class="num">${tot.p ? dinero(tot.p) : ''}</td><td class="num">${dinero(tot.g)}</td><td class="num">${entero(tot.m)}</td>
       <td class="num">${dinero(cprTot)}</td><td colspan="3"></td><td class="num">${entero(tot.v)}</td>
-      <td class="num">${tot.v ? dinero(tot.g / tot.v) : '—'}</td><td></td></tr>`;
+      <td class="num">${tot.v ? `${dinero(tot.g / tot.v)}${todoSinCar ? tagCant('Calculado con ventas cantadas') : ''}` : '—'}</td><td></td></tr>`;
   };
   pintar();
 
@@ -433,9 +447,16 @@ async function vEnVivo() {
     a.dev += r.devoluciones || 0;
     a.p += r.presupuesto || 0;
     a.v += r.valor_ventas || 0;
+    if (usaCantadas(r)) a.sinCar++;
     return a;
-  }, { g: 0, m: 0, can: 0, car: 0, ent: 0, dev: 0, p: 0, v: 0 });
+  }, { g: 0, m: 0, can: 0, car: 0, ent: 0, dev: 0, p: 0, v: 0, sinCar: 0 });
   const cprGlobal = cprDe(tot.g, tot.m);
+  const todoSinCarHoy = tot.car === 0 && tot.can > 0;
+  const avisoEnVivo = todoSinCarHoy
+    ? bannerSinCargadas('Aún no hay ventas cargadas hoy; el costo/venta se muestra con ventas cantadas.')
+    : tot.sinCar > 0
+      ? bannerSinCargadas(`${tot.sinCar} línea(s) aún no tienen ventas cargadas hoy; su costo/venta usa cantadas.`)
+      : '';
   const costoVentaDe = (r) => {
     const v = (r.cargadas || 0) > 0 ? r.cargadas : (r.cantadas || 0);
     return v > 0 && (r.gasto || 0) > 0 ? r.gasto / v : null;
@@ -463,11 +484,12 @@ async function vEnVivo() {
         <button id="sync-logigho" class="primario">⟳ Actualizar hoy</button></div>
     </div>
     <div class="kpis">
+      ${avisoEnVivo}
       <div class="kpi"><div class="etq">Gasto hoy</div><div class="valor">${dinero(tot.g)}</div><div class="det muted">${filtradas.length} línea(s)</div></div>
       <div class="kpi"><div class="etq">Mensajes hoy</div><div class="valor">${entero(tot.m)}</div><div class="det muted">Pancake en vivo</div></div>
       <div class="kpi"><div class="etq">CPR actual</div><div class="valor ${claseCpr(cprGlobal)}">${dinero(cprGlobal)}</div><div class="det muted">${tot.can ? `Costo/cantada ${dinero(tot.g / tot.can)}` : '—'}</div></div>
       <div class="kpi"><div class="etq">Ventas cantadas</div><div class="valor">${entero(tot.can)}</div><div class="det muted">${tot.m ? `Conv. ${(tot.can / tot.m * 100).toFixed(1)}%` : '—'}</div></div>
-      <div class="kpi"><div class="etq">Ventas cargadas</div><div class="valor">${entero(tot.car)}</div><div class="det muted">${tot.v ? dinero(tot.v, true) : '—'}</div></div>
+      <div class="kpi"><div class="etq">Ventas cargadas</div><div class="valor">${entero(tot.car)}</div><div class="det ${todoSinCarHoy ? 'aviso-texto' : 'muted'}">${todoSinCarHoy ? '⚠️ Sin cargadas (usa cantadas)' : (tot.v ? dinero(tot.v, true) : '—')}</div></div>
     </div>
     <div class="tarjeta tabla-wrap">
       ${filtradas.length ? `<table>
@@ -492,8 +514,8 @@ async function vEnVivo() {
             <td class="num ${claseCpr(cpr)}"><b>${dinero(cpr)}</b></td>
             <td><span class="estado ${est.clase}">${est.texto}</span></td>
             <td class="num">${entero(r.cantadas)}</td>
-            <td class="num">${entero(r.cargadas)}</td>
-            <td class="num" title="${(r.cargadas || 0) > 0 ? 'Gasto ÷ cargadas' : 'Gasto ÷ cantadas'}">${dinero(costoVentaDe(r))}</td>
+            <td class="num">${usaCantadas(r) ? `${entero(r.cargadas)} <span class="aviso-texto" title="Sin ventas cargadas: Costo/venta usa cantadas">⚠️</span>` : entero(r.cargadas)}</td>
+            <td class="num" title="${(r.cargadas || 0) > 0 ? 'Gasto ÷ cargadas' : 'No hubo ventas cargadas: Gasto ÷ cantadas'}">${dinero(costoVentaDe(r))}${costoVentaDe(r) != null && usaCantadas(r) ? tagCant() : ''}</td>
             <td class="num muted">${entero(r.entregas)} / ${entero(r.devoluciones)}</td>
             <td class="num">${r.valor_ventas ? dinero(r.valor_ventas) : '—'}</td>
           </tr>`;
@@ -501,7 +523,7 @@ async function vEnVivo() {
         <tfoot><tr><td></td><td>Total (${filtradas.length})</td><td class="num">${tot.p ? dinero(tot.p) : ''}</td>
           <td class="num">${dinero(tot.g)}</td><td class="num">${entero(tot.m)}</td><td class="num">${dinero(cprGlobal)}</td><td></td>
           <td class="num">${entero(tot.can)}</td><td class="num">${entero(tot.car)}</td>
-          <td class="num">${dinero((tot.car > 0 ? tot.car : tot.can) > 0 ? tot.g / (tot.car > 0 ? tot.car : tot.can) : null)}</td>
+          <td class="num">${dinero((tot.car > 0 ? tot.car : tot.can) > 0 ? tot.g / (tot.car > 0 ? tot.car : tot.can) : null)}${todoSinCarHoy && tot.g > 0 ? tagCant() : ''}</td>
           <td class="num muted">${entero(tot.ent)} / ${entero(tot.dev)}</td><td class="num">${tot.v ? dinero(tot.v) : '—'}</td></tr></tfoot>
       </table>` : `<div class="vacio">No hay datos de hoy sincronizados desde LogiGho todavía.<br><br>
         Configura tu token o usuario en <a href="#integraciones">⚙️ Configuración</a> y pulsa <b>⟳ Actualizar hoy</b>.</div>`}
@@ -868,10 +890,11 @@ async function vEstadisticas() {
   const filas = filtradas.filter((f) => f.fecha >= desde);
   const previas = filtradas.filter((f) => f.fecha < desde);
   const sumar = (arr) => arr.reduce((a, f) => {
-    a.g += f.gasto; a.m += f.mensajes; a.v += f.ventas || 0; a.mv += f.monto_ventas || 0; return a;
-  }, { g: 0, m: 0, v: 0, mv: 0 });
+    a.g += f.gasto; a.m += f.mensajes; a.v += f.ventas || 0; a.mv += f.monto_ventas || 0; a.can += f.cantadas || 0; a.car += f.cargadas || 0; if (usaCantadas(f)) a.sinCar++; return a;
+  }, { g: 0, m: 0, v: 0, mv: 0, can: 0, car: 0, sinCar: 0 });
   const T = sumar(filas);
   const P = sumar(previas);
+  const estTodoSinCar = T.car === 0 && T.can > 0;
   const deltaK = (a, b, subirMalo) => {
     if (!b || a == null) return '<span class="muted">sin periodo previo</span>';
     const d = (a / b - 1) * 100;
@@ -887,8 +910,8 @@ async function vEstadisticas() {
   // Por tienda
   const porTienda = new Map();
   for (const f of filas) {
-    const x = porTienda.get(f.tienda_id) || { id: f.tienda_id, nombre: f.nombre, orden: f.orden, g: 0, m: 0, v: 0, mv: 0, dias: 0, cprs: [] };
-    x.g += f.gasto; x.m += f.mensajes; x.v += f.ventas || 0; x.mv += f.monto_ventas || 0;
+    const x = porTienda.get(f.tienda_id) || { id: f.tienda_id, nombre: f.nombre, orden: f.orden, g: 0, m: 0, v: 0, mv: 0, can: 0, car: 0, dias: 0, cprs: [] };
+    x.g += f.gasto; x.m += f.mensajes; x.v += f.ventas || 0; x.mv += f.monto_ventas || 0; x.can += f.cantadas || 0; x.car += f.cargadas || 0;
     if (f.gasto > 0) x.dias++;
     if (f.cpr != null) x.cprs.push(f.cpr);
     porTienda.set(f.tienda_id, x);
@@ -917,11 +940,12 @@ async function vEstadisticas() {
       </div>
     </div>
     <div class="kpis">
+      ${estTodoSinCar ? bannerSinCargadas('No hubo ventas cargadas en este periodo; las ventas y costo/venta se muestran con ventas cantadas.') : ''}
       <div class="kpi"><div class="etq">Gasto total</div><div class="valor">${dinero(T.g)}</div><div class="det">${deltaK(T.g, P.g, true)}</div></div>
       <div class="kpi"><div class="etq">Mensajes</div><div class="valor">${entero(T.m)}</div><div class="det">${deltaK(T.m, P.m, false)}</div></div>
       <div class="kpi"><div class="etq">CPR global</div><div class="valor">${dinero(cprDe(T.g, T.m))}</div><div class="det">${deltaK(cprDe(T.g, T.m), cprDe(P.g, P.m), true)}</div></div>
       <div class="kpi"><div class="etq">Gasto diario prom.</div><div class="valor">${dinero(T.g / nDias)}</div><div class="det muted">${entero(T.m / nDias)} mensajes/día</div></div>
-      <div class="kpi"><div class="etq">Ventas</div><div class="valor">${entero(T.v)}</div><div class="det">${T.v ? `Conversión ${(T.v / Math.max(1, T.m) * 100).toFixed(1)}% de mensajes` : '<span class="muted">sin datos de ventas</span>'}</div></div>
+      <div class="kpi"><div class="etq">Ventas</div><div class="valor">${entero(T.v)}</div><div class="det">${T.v ? `Conversión ${(T.v / Math.max(1, T.m) * 100).toFixed(1)}% de mensajes` : '<span class="muted">sin datos de ventas</span>'}${estTodoSinCar ? '<div class="aviso-texto">⚠️ Sin cargadas (usa cantadas)</div>' : T.sinCar > 0 ? `<div class="aviso-texto">⚠️ ${T.sinCar} reg. sin cargadas</div>` : ''}</div></div>
       <div class="kpi"><div class="etq">Costo por venta</div><div class="valor">${T.v ? dinero(T.g / T.v) : '—'}</div><div class="det">${T.mv ? `ROAS ${(T.mv / Math.max(1, T.g)).toFixed(2)}x` : '<span class="muted">—</span>'}</div></div>
       <div class="kpi"><div class="etq">Mejor CPR (≥10 msj)</div><div class="valor" style="font-size:18px">${mejor ? esc(mejor.nombre) + etiquetaProductoId(mejor.id) : '—'}</div><div class="det">${mejor ? dinero(cprDe(mejor.g, mejor.m)) : ''}</div></div>
     </div>
@@ -944,7 +968,7 @@ async function vEstadisticas() {
           <td class="num">${entero(x.m)}</td><td class="num ${claseCpr(cprDe(x.g, x.m))}"><b>${dinero(cprDe(x.g, x.m))}</b></td>
           <td class="num">${dinero(x.cprs.length ? Math.min(...x.cprs) : null)}</td><td class="num">${dinero(x.cprs.length ? Math.max(...x.cprs) : null)}</td>
           <td class="num">${dinero(desv(x.cprs))}</td><td class="num">${['c-ok', 'c-riesgo', 'c-alerta'].map((k) => x.cprs.filter((v) => claseCpr(v) === k).length).join(' / ')}</td>
-          <td class="num">${x.v ? entero(x.v) : '—'}</td><td class="num">${x.v ? dinero(x.g / x.v) : '—'}</td>
+          <td class="num">${x.v ? entero(x.v) : '—'}</td><td class="num">${x.v ? `${dinero(x.g / x.v)}${!(x.car > 0) && x.can > 0 ? tagCant() : ''}` : '—'}</td>
           <td class="num">${x.v && x.m ? (x.v / x.m * 100).toFixed(1) + '%' : '—'}</td><td class="num">${x.mv && x.g ? (x.mv / x.g).toFixed(2) + 'x' : '—'}</td></tr>`).join('')}</tbody></table>`
       : '<div class="vacio">Sin datos en este rango</div>'}
     </div>

@@ -243,3 +243,11 @@ th.ordenable.activo { color: var(--acento); }
 .filtro-opcion { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 13px; user-select: none; }
 .filtro-opcion:hover { background: var(--superficie-2); }
 .filtro-opcion input { margin: 0; accent-color: var(--acento); cursor: pointer; }
+
+/* Advertencias de ventas cargadas vs cantadas */
+.aviso-banner { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 10px 14px; margin-bottom: 14px; border-radius: var(--radio); background: var(--aviso-suave); border: 1px solid var(--aviso); color: #8a5a00; font-size: 13px; font-weight: 500; }
+:root[data-theme="dark"] .aviso-banner { color: var(--aviso); }
+.aviso-texto { color: #8a5a00; font-weight: 600; }
+:root[data-theme="dark"] .aviso-texto { color: var(--aviso); }
+.tag-cant { display: inline-block; margin-left: 4px; padding: 1px 5px; border-radius: 5px; font-size: 10px; font-weight: 600; background: var(--aviso-suave); color: #8a5a00; vertical-align: middle; }
+:root[data-theme="dark"] .tag-cant { color: var(--aviso); }
