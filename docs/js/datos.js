@@ -114,38 +114,20 @@ async function guardarMetrica(m, fuente) {
   return normM(ok(await sb.from('metricas_diarias').upsert(fila, { onConflict: 'tienda_id,fecha' }).select().single()));
 }
 
-async function funcionDrive(cuerpo) {
-  const { data, error } = await sb.functions.invoke('drive-sync', { body: cuerpo });
+async function invocarFuncion(nombre, cuerpo, faltante) {
+  const { data, error } = await sb.functions.invoke(nombre, { body: cuerpo });
   if (error) {
     let msg = error.message;
     try { msg = (await error.context.json()).error || msg; } catch { /* sin cuerpo */ }
-    if (/Failed to send|not found|404/i.test(msg)) msg = 'La función drive-sync no está publicada en Supabase todavía (ver README).';
+    if (/Failed to send|not found|404/i.test(msg)) msg = faltante;
     throw new Error(msg);
   }
   return data;
 }
-
-async function funcionLogigho(cuerpo) {
-  const { data, error } = await sb.functions.invoke('logigho-sync', { body: cuerpo });
-  if (error) {
-    let msg = error.message;
-    try { msg = (await error.context.json()).error || msg; } catch { /* sin cuerpo */ }
-    if (/Failed to send|not found|404/i.test(msg)) msg = 'La función logigho-sync no está publicada en Supabase todavía.';
-    throw new Error(msg);
-  }
-  return data;
-}
-
-async function funcionPancake(cuerpo) {
-  const { data, error } = await sb.functions.invoke('pancake-sync', { body: cuerpo });
-  if (error) {
-    let msg = error.message;
-    try { msg = (await error.context.json()).error || msg; } catch { /* sin cuerpo */ }
-    if (/Failed to send|not found|404/i.test(msg)) msg = 'La función pancake-sync no está publicada en Supabase todavía.';
-    throw new Error(msg);
-  }
-  return data;
-}
+const funcionDrive = (cuerpo) => invocarFuncion('drive-sync', cuerpo, 'La función drive-sync no está publicada en Supabase todavía (ver README).');
+const funcionLogigho = (cuerpo) => invocarFuncion('logigho-sync', cuerpo, 'La función logigho-sync no está publicada en Supabase todavía.');
+const funcionPancake = (cuerpo) => invocarFuncion('pancake-sync', cuerpo, 'La función pancake-sync no está publicada en Supabase todavía.');
+const funcionPerfiles = (cuerpo) => invocarFuncion('perfiles-vault', cuerpo, 'La función perfiles-vault no está publicada en Supabase todavía.');
 
 // ---------------------------------------------------------------- rutas
 const rutas = [];
@@ -431,6 +413,15 @@ ruta('POST', '/api/logigho/sync', () => funcionLogigho({ accion: 'sync' }));
 ruta('GET', '/api/pancake/estado', () => funcionPancake({ accion: 'estado' }));
 ruta('POST', '/api/pancake/conectar', ({ body }) => funcionPancake({ accion: 'conectar', ...body }));
 ruta('POST', '/api/pancake/sync', () => funcionPancake({ accion: 'sync' }));
+
+// ---- Perfiles FB (bóveda cifrada AES-256-GCM vía Edge Function)
+ruta('GET', '/api/perfiles/estado', () => funcionPerfiles({ accion: 'estado' }));
+ruta('GET', '/api/perfiles', () => funcionPerfiles({ accion: 'listar' }));
+ruta('POST', '/api/perfiles', ({ body }) => funcionPerfiles({ accion: 'guardar', ...body }));
+ruta('PUT', '/api/perfiles/:id', ({ id, body }) => funcionPerfiles({ accion: 'guardar', id, ...body }));
+ruta('POST', '/api/perfiles/importar', ({ body }) => funcionPerfiles({ accion: 'importar', filas: body.filas || [] }));
+ruta('POST', '/api/perfiles/orden', ({ body }) => funcionPerfiles({ accion: 'reordenar', ids: body.ids || [] }));
+ruta('DELETE', '/api/perfiles/:id', ({ id }) => funcionPerfiles({ accion: 'eliminar', id }));
 
 export async function api(metodo, rutaCompleta, cuerpo) {
   const [camino, consulta = ''] = rutaCompleta.split('?');

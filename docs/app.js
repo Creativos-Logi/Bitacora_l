@@ -4,6 +4,7 @@ import {
 } from './js/util.js';
 import { grafico, sparkline, tendencia, etiquetaTendencia } from './js/graficos.js';
 import { sb, sesionActual, iniciarSesion, cerrarSesion } from './js/datos.js';
+import { vPerfiles } from './js/perfiles.js';
 
 // El día de trabajo SIEMPRE arranca en hoy; los datos mostrados son los del día anterior.
 const CLAVE_FILTROS = 'bitacora.filtros';
@@ -1576,7 +1577,7 @@ const VISTAS = {
   bitacora: vBitacora, envivo: vEnVivo, prioridad: vPrioridad, importantes: vImportantes,
   cpr: () => vHistorico('cpr'), mensajes: () => vHistorico('mensajes'),
   cambios: vCambios, estadisticas: vEstadisticas, presupuesto: vPresupuesto,
-  registro: vRegistro, tiendas: vTiendas, integraciones: vIntegraciones,
+  registro: vRegistro, tiendas: vTiendas, perfiles: () => vPerfiles(vista), integraciones: vIntegraciones,
 };
 // ------------------------------------------------------------------ 🔐 Inicio de sesión
 function vLogin() {
