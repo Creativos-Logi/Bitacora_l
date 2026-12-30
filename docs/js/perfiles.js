@@ -92,15 +92,109 @@ export async function generarTotp(secreto, ahoraMs = Date.now()) {
   };
 }
 
+const esCookieCell = (v) => /\b(?:c_user|datr|xs|sb|fr|presence)=/i.test(String(v || ''));
+const es2faEstricto = (v) => {
+  const s = String(v || '').trim();
+  if (!s || /[a-z]/.test(s)) return false;
+  const c = limpiarBase32(s);
+  return c.length >= 16 && /^[A-Z2-7]+$/.test(c);
+};
+const esEmailCell = (v) => /\S+@\S+\.\S+/.test(String(v || ''));
+const esFbIdCell = (v) => /^\d{10,20}$/.test(String(v || '').trim());
+
+function inferirMapeoSinEncabezado(datos, maxCols) {
+  const mapeo = new Array(maxCols).fill('');
+  const stats = Array.from({ length: maxCols }, (_, ci) => {
+    let cookies = 0, totp = 0, email = 0, fbId = 0, llenos = 0;
+    for (const r of datos) {
+      const v = String(r[ci] || '').trim();
+      if (!v) continue;
+      llenos++;
+      if (esCookieCell(v)) cookies++;
+      if (es2faEstricto(v)) totp++;
+      if (esEmailCell(v)) email++;
+      if (esFbIdCell(v)) fbId++;
+    }
+    return { ci, cookies, totp, email, fbId, llenos };
+  });
+
+  const idx2fa = stats.reduce((best, s) => (s.totp > 0 && (!best || s.totp > best.totp) ? s : best), null)?.ci ?? -1;
+  const idxCookies = stats.reduce((best, s) => (s.cookies > 0 && (!best || s.cookies > best.cookies) ? s : best), null)?.ci ?? -1;
+  const asignarDesde = (colInicio, listaKeys) => {
+    for (let j = 0; j < listaKeys.length && colInicio + j < maxCols; j++) {
+      mapeo[colInicio + j] = listaKeys[j];
+    }
+  };
+
+  if (idx2fa >= 2) {
+    mapeo[idx2fa] = 'clave_2fa';
+    mapeo[idx2fa - 1] = 'contrasena';
+    const idxUsuario = idx2fa - 2;
+    mapeo[idxUsuario] = 'usuario';
+    if (idxUsuario === 1) mapeo[0] = 'nombre_perfil';
+    else if (idxUsuario >= 2) {
+      mapeo[0] = 'responsable';
+      mapeo[1] = 'nombre_perfil';
+    }
+    const postConLlave = (stats[idx2fa + 1]?.email || 0) === 0 || (stats[idx2fa + 2]?.email || 0) > (stats[idx2fa + 1]?.email || 0);
+    const postKeys = postConLlave
+      ? ['llave_acceso', 'hotmail', 'contrasena_hotmail', 'correo_recuperacion', 'cookies', 'dominio_recuperacion', 'pancake', 'cantidad_bms']
+      : ['hotmail', 'contrasena_hotmail', 'correo_recuperacion', 'cookies', 'dominio_recuperacion', 'pancake', 'cantidad_bms'];
+    asignarDesde(idx2fa + 1, postKeys);
+    if (idxCookies > idx2fa && !mapeo.includes('cookies')) mapeo[idxCookies] = 'cookies';
+    return mapeo;
+  }
+
+  const hayColIntermedia = maxCols >= 4 && (
+    idxCookies === 10 ||
+    ((stats[3].fbId + stats[3].email) > 0 && stats[2].fbId === 0 && stats[2].email === 0)
+  );
+  if (hayColIntermedia) {
+    mapeo[0] = 'responsable';
+    mapeo[1] = 'nombre_perfil';
+    asignarDesde(3, COLUMNAS_PERFIL.slice(2).map((c) => c.key));
+    return mapeo;
+  }
+
+  asignarDesde(0, COLUMNAS_PERFIL.map((c) => c.key));
+  return mapeo;
+}
+
+/** Aplica un arreglo mapeo[colIdx] -> campoPerfil (o '' para ignorar) sobre la matriz cruda de celdas. */
+export function aplicarMapeoColumnas(datosCrudos, mapeo, conEncabezado = false) {
+  const colOrden = COLUMNAS_PERFIL.map((c) => c.key);
+  return datosCrudos.map((cols, idx) => {
+    const obj = {};
+    for (const k of colOrden) obj[k] = '';
+    for (let ci = 0; ci < mapeo.length; ci++) {
+      const k = mapeo[ci];
+      if (k && cols[ci] != null && !obj[k]) obj[k] = String(cols[ci]).trim();
+    }
+
+    const avisos = [];
+    const sinAsignarConDato = cols.filter((v, ci) => String(v || '').trim() && !mapeo[ci]).length;
+    if (sinAsignarConDato > 0) avisos.push(`${sinAsignarConDato} col(s) ignorada(s)`);
+    if (!obj.responsable && !obj.nombre_perfil && !obj.usuario) avisos.push('Sin responsable/perfil/usuario');
+    if (obj.clave_2fa && !esBase32Valido(obj.clave_2fa)) avisos.push('2FA no Base32');
+
+    return {
+      filaOrig: (conEncabezado ? 2 : 1) + idx,
+      datos: obj,
+      avisos,
+      incluir: true,
+    };
+  });
+}
+
 /**
  * Parsea texto pegado desde Google Sheets / Excel (RFC-4180 con comillas, saltos dentro de celdas
- * como cookies JSON, y filas desparejas) detectando encabezados automáticamente si vienen incluidos.
+ * como cookies JSON, y filas desparejas) detectando encabezados o desplazamiento por columnas extra.
  */
 export function parsearTsvPerfiles(texto) {
   const raw = String(texto ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  if (!raw.trim()) return { conEncabezado: false, filas: [] };
+  if (!raw.trim()) return { conEncabezado: false, encabezadosOrig: [], mapeo: [], datosCrudos: [], filas: [] };
 
-  const sep = raw.includes('\t') ? '\t' : ';';
+  const sep = raw.includes('\t') || esCookieCell(raw) ? '\t' : ';';
   const matriz = [];
   let fila = [];
   let celda = '';
@@ -131,9 +225,9 @@ export function parsearTsvPerfiles(texto) {
   }
   fila.push(celda.trim());
   if (fila.some(Boolean)) matriz.push(fila);
-  if (!matriz.length) return { conEncabezado: false, filas: [] };
+  if (!matriz.length) return { conEncabezado: false, encabezadosOrig: [], mapeo: [], datosCrudos: [], filas: [] };
 
-  // Detectar si la fila 0 es encabezado
+  const maxCols = Math.max(...matriz.map((r) => r.length));
   const mapCol = new Map();
   const primera = matriz[0].map(normHdr);
   primera.forEach((h, idx) => {
@@ -146,45 +240,26 @@ export function parsearTsvPerfiles(texto) {
     }
   });
   const conEncabezado = mapCol.size >= 3;
-  const datos = conEncabezado ? matriz.slice(1) : matriz;
-  const colOrden = COLUMNAS_PERFIL.map((c) => c.key);
+  const datosCrudos = conEncabezado ? matriz.slice(1) : matriz;
+  const encabezadosOrig = conEncabezado
+    ? Array.from({ length: maxCols }, (_, i) => matriz[0][i] || `Col ${i + 1}`)
+    : Array.from({ length: maxCols }, (_, i) => `Col ${i + 1}`);
 
-  const filas = datos.map((cols, idx) => {
-    const obj = {};
-    for (const k of colOrden) obj[k] = '';
+  let mapeo;
+  if (conEncabezado) {
+    mapeo = new Array(maxCols).fill('');
+    for (const [k, ci] of mapCol.entries()) mapeo[ci] = k;
+  } else {
+    mapeo = inferirMapeoSinEncabezado(datosCrudos, maxCols);
+  }
 
-    if (conEncabezado) {
-      for (const [k, ci] of mapCol.entries()) {
-        obj[k] = cols[ci] ?? '';
-      }
-    } else {
-      for (let i = 0; i < colOrden.length; i++) {
-        obj[colOrden[i]] = cols[i] ?? '';
-      }
-    }
-
-    const avisos = [];
-    if (!conEncabezado && cols.length > colOrden.length) {
-      avisos.push(`Trae ${cols.length} cols (extra fuera de las ${colOrden.length})`);
-    }
-    if (!conEncabezado && cols.length <= 2) {
-      avisos.push(`Solo ${cols.length} columna(s)`);
-    }
-    if (!obj.responsable && !obj.nombre_perfil) {
-      avisos.push('Falta responsable y perfil');
-    }
-    if (obj.clave_2fa && !esBase32Valido(obj.clave_2fa)) {
-      avisos.push('2FA no Base32');
-    }
-    return {
-      filaOrig: (conEncabezado ? 2 : 1) + idx,
-      datos: obj,
-      avisos,
-      incluir: true,
-    };
-  });
-
-  return { conEncabezado, filas };
+  return {
+    conEncabezado,
+    encabezadosOrig,
+    mapeo,
+    datosCrudos,
+    filas: aplicarMapeoColumnas(datosCrudos, mapeo, conEncabezado),
+  };
 }
 
 async function copiarTexto(txt, etiqueta = 'Valor') {
@@ -265,12 +340,12 @@ function abrirModalPerfil(perfil = null) {
 function abrirModalImportar(alImportar) {
   const dlg = document.getElementById('modal');
   dlg.classList.add('modal-ancho');
-  let parseado = { conEncabezado: false, filas: [] };
+  let parseado = { conEncabezado: false, encabezadosOrig: [], mapeo: [], datosCrudos: [], filas: [] };
 
   dlg.innerHTML = `<form method="dialog">
     <h3>📥 Importar perfiles desde Google Sheets / Excel</h3>
-    <p class="muted pequeño">Copia las filas desde tu hoja (con o sin la fila de títulos) y pégalas aquí abajo.
-      El sistema tolera celdas incompletas, cookies con saltos de línea y filas desparejas para que revises antes de guardar.</p>
+    <p class="muted pequeño">Copia las filas desde tu hoja (con o sin títulos). Si viene alguna columna extra en medio (ej. <code>Column 30</code>),
+      el sistema la detecta o puedes reasignar cualquier columna en los selectores antes de guardar.</p>
     <textarea id="tsv-perfiles" rows="6" placeholder="Pega aquí las filas de Google Sheets (Ctrl + V)…"></textarea>
     <div id="tsv-estado" class="pequeño muted" style="margin-top:6px"></div>
     <div id="tsv-previa" class="previa-wrap" hidden></div>
@@ -285,29 +360,44 @@ function abrirModalImportar(alImportar) {
   const prev = dlg.querySelector('#tsv-previa');
   const btnImp = dlg.querySelector('#btn-importar-vault');
 
-  const pintarPrevia = () => {
-    parseado = parsearTsvPerfiles(box.value);
+  const opcionesMap = (selKey) => [
+    `<option value="" ${!selKey ? 'selected' : ''}>🚫 Ignorar</option>`,
+    ...COLUMNAS_PERFIL.map((c) => `<option value="${c.key}" ${selKey === c.key ? 'selected' : ''}>${esc(c.label)}</option>`),
+  ].join('');
+
+  const resumirCelda = (val, key) => {
+    const s = String(val || '');
+    if (!s) return '<span class="muted">—</span>';
+    if (key === 'cookies' || esCookieCell(s)) return `<span class="muted" title="${esc(s)}">🍪 ${s.length}c</span>`;
+    if (key === 'contrasena' || key === 'contrasena_hotmail') return `<span title="Longitud: ${s.length}">••• (${s.length}c)</span>`;
+    return `<span title="${esc(s)}">${esc(s.length > 26 ? `${s.slice(0, 26)}…` : s)}</span>`;
+  };
+
+  const renderPreviaTabla = () => {
     const total = parseado.filas.length;
-    const conAvisos = parseado.filas.filter((f) => f.avisos.length > 0).length;
-    btnImp.disabled = total === 0;
     if (!total) {
       est.textContent = '';
       prev.hidden = true;
+      btnImp.disabled = true;
       return;
     }
-    est.innerHTML = `Detectadas <b>${total}</b> fila(s)${parseado.conEncabezado ? ' (encabezados detectados automáticamente)' : ' (orden estándar de 13 columnas)'}` +
-      (conAvisos ? ` · <span class="aviso-texto">⚠️ ${conAvisos} con advertencia para revisar</span>` : ' · <span class="delta-bien">✔ Sin advertencias</span>');
+    const colsMapeadas = parseado.mapeo.filter(Boolean).length;
+    const conAvisos = parseado.filas.filter((f) => f.avisos.length > 0).length;
+    btnImp.disabled = !parseado.filas.some((x) => x.incluir);
+
+    est.innerHTML = `Detectadas <b>${total}</b> fila(s) · <b>${colsMapeadas}</b> de ${parseado.mapeo.length} col(s) asignada(s)` +
+      ` (${parseado.conEncabezado ? 'títulos detectados' : 'detección automática por contenido'})` +
+      (conAvisos ? ` · <span class="aviso-texto">⚠️ ${conAvisos} con nota</span>` : ' · <span class="delta-bien">✔ Listo para importar</span>');
     prev.hidden = false;
-    prev.innerHTML = `<table><thead><tr><th>Inc.</th><th>Fila</th><th>Responsable</th><th>Perfil</th><th>Usuario</th><th>2FA</th><th>Hotmail</th><th>BMs</th><th>Estado</th></tr></thead>
+    prev.innerHTML = `<table>
+      <thead><tr><th>Inc.</th><th>Fila</th>
+        ${parseado.mapeo.map((k, ci) => `<th><div class="muted">${esc(parseado.encabezadosOrig[ci] || `Col ${ci + 1}`)}</div>
+          <select class="previa-map" data-map-col="${ci}">${opcionesMap(k)}</select></th>`).join('')}
+        <th>Estado</th></tr></thead>
       <tbody>${parseado.filas.map((f, i) => `<tr>
         <td><input type="checkbox" data-imp-chk="${i}" ${f.incluir ? 'checked' : ''}></td>
         <td class="muted">${f.filaOrig}</td>
-        <td>${esc(f.datos.responsable) || '<span class="muted">—</span>'}</td>
-        <td>${esc(f.datos.nombre_perfil) || '<span class="muted">—</span>'}</td>
-        <td>${esc(f.datos.usuario) || '<span class="muted">—</span>'}</td>
-        <td>${f.datos.clave_2fa ? (esBase32Valido(f.datos.clave_2fa) ? '✔' : '<span class="aviso-texto">⚠️</span>') : '—'}</td>
-        <td>${esc(f.datos.hotmail) || '<span class="muted">—</span>'}</td>
-        <td>${esc(f.datos.cantidad_bms) || '—'}</td>
+        ${parseado.mapeo.map((k, ci) => `<td>${resumirCelda(parseado.datosCrudos[i]?.[ci], k)}</td>`).join('')}
         <td>${f.avisos.length ? `<span class="estado aviso">${esc(f.avisos.join(' · '))}</span>` : '<span class="estado ok">OK</span>'}</td>
       </tr>`).join('')}</tbody></table>`;
 
@@ -315,9 +405,26 @@ function abrirModalImportar(alImportar) {
       parseado.filas[Number(chk.dataset.impChk)].incluir = chk.checked;
       btnImp.disabled = !parseado.filas.some((x) => x.incluir);
     }));
+    prev.querySelectorAll('[data-map-col]').forEach((sel) => sel.addEventListener('change', () => {
+      const ci = Number(sel.dataset.mapCol);
+      const nuevoKey = sel.value;
+      if (nuevoKey) {
+        for (let j = 0; j < parseado.mapeo.length; j++) {
+          if (j !== ci && parseado.mapeo[j] === nuevoKey) parseado.mapeo[j] = '';
+        }
+      }
+      parseado.mapeo[ci] = nuevoKey;
+      const incl = parseado.filas.map((x) => x.incluir);
+      parseado.filas = aplicarMapeoColumnas(parseado.datosCrudos, parseado.mapeo, parseado.conEncabezado);
+      parseado.filas.forEach((f, idx) => { f.incluir = incl[idx] ?? true; });
+      renderPreviaTabla();
+    }));
   };
 
-  box.addEventListener('input', pintarPrevia);
+  box.addEventListener('input', () => {
+    parseado = parsearTsvPerfiles(box.value);
+    renderPreviaTabla();
+  });
   btnImp.addEventListener('click', async () => {
     const elegidas = parseado.filas.filter((f) => f.incluir).map((f) => f.datos);
     if (!elegidas.length) return;
@@ -371,6 +478,7 @@ export async function vPerfiles(vista) {
   let q = '';
   let respFiltro = '';
   let revelarTodo = false;
+  let modoRapido = false;
   const reveladas = new Set();
 
   const render = () => {
@@ -408,6 +516,21 @@ export async function vPerfiles(vista) {
       </span></td>`;
     };
 
+    const inpRap = (idx) => {
+      const c = COLUMNAS_PERFIL[idx];
+      return `<input class="celda-rap" data-rap="${c.key}" placeholder="${esc(c.label)}" autocomplete="off">`;
+    };
+    const filaRapidaHtml = modoRapido ? `<tr class="fila-rapida">
+      <td class="pos col-fija-num">+</td>
+      <td class="col-fija-resp">${inpRap(0)}</td>
+      <td class="col-fija-perf">${inpRap(1)}</td>
+      ${COLUMNAS_PERFIL.slice(2).map((c) => `<td><input class="celda-rap" data-rap="${c.key}" placeholder="${esc(c.label)}" autocomplete="off"></td>`).join('')}
+      <td><span class="fila" style="flex-wrap:nowrap;gap:4px">
+        <button type="button" class="mini primario" id="p-rap-guardar" title="Guardar fila">💾</button>
+        <button type="button" class="mini" id="p-rap-cancelar" title="Cancelar">✖</button>
+      </span></td>
+    </tr>` : '';
+
     vista.innerHTML = `
       <div class="cabecera">
         <div><h2>🔐 Perfiles FB</h2>
@@ -420,13 +543,14 @@ export async function vPerfiles(vista) {
           </select>
           <button type="button" id="p-revelar">${revelarTodo ? '🙈 Ocultar claves' : '👁️ Ver claves'}</button>
           <button type="button" id="p-importar">📥 Pegar de Sheets</button>
+          <button type="button" id="p-rapida">+ Fila rápida</button>
           <button type="button" id="p-nuevo" class="primario">+ Nuevo perfil</button>
           <button type="button" id="p-recargar" title="Volver a consultar la bóveda">⟳</button>
         </div>
       </div>
       ${res.errores_cifrado ? `<div class="aviso-banner">⚠️ <span>${res.errores_cifrado} fila(s) no se pudieron descifrar con la llave actual.</span></div>` : ''}
       <div class="tarjeta tabla-wrap" id="p-wrap">
-        ${base.length ? `<table class="tabla-perfiles">
+        ${base.length || modoRapido ? `<table class="tabla-perfiles">
           <thead><tr>
             <th class="pos col-fija-num">#</th>
             <th class="col-fija-resp">Responsable</th>
@@ -444,7 +568,7 @@ export async function vPerfiles(vista) {
             <th class="num">BMs</th>
             <th>Acciones</th>
           </tr></thead>
-          <tbody>${base.map((f, i) => `<tr data-pid="${f.id}">
+          <tbody>${filaRapidaHtml}${base.map((f, i) => `<tr data-pid="${f.id}">
             <td class="pos col-fija-num">${i + 1}</td>
             <td class="col-fija-resp" title="${esc(f.responsable)}">${esc(f.responsable) || '<span class="muted">—</span>'}</td>
             <td class="col-fija-perf"><b>${esc(f.nombre_perfil) || '<span class="muted">—</span>'}</b></td>
@@ -464,7 +588,7 @@ export async function vPerfiles(vista) {
               <button type="button" class="mini peligro" data-borrar="${f.id}" title="Eliminar perfil">🗑️</button>
             </span></td>
           </tr>`).join('')}</tbody>
-        </table>` : '<div class="vacio">No hay perfiles guardados todavía. Usa <b>+ Nuevo perfil</b> o <b>📥 Pegar de Sheets</b>.</div>'}
+        </table>` : '<div class="vacio">No hay perfiles guardados todavía. Usa <b>+ Nuevo perfil</b>, <b>+ Fila rápida</b> o <b>📥 Pegar de Sheets</b>.</div>'}
       </div>`;
 
     const aplicarBusca = () => {
@@ -475,7 +599,7 @@ export async function vPerfiles(vista) {
       if (tb) {
         const idsVis = new Set(filt2.map((x) => x.id));
         let n = 0;
-        tb.querySelectorAll('tr').forEach((tr) => {
+        tb.querySelectorAll('tr[data-pid]').forEach((tr) => {
           const ok = idsVis.has(Number(tr.dataset.pid));
           tr.hidden = !ok;
           if (ok) tr.querySelector('.col-fija-num').textContent = String(++n);
@@ -492,6 +616,49 @@ export async function vPerfiles(vista) {
     vista.querySelector('#p-revelar')?.addEventListener('click', () => { revelarTodo = !revelarTodo; render(); });
     vista.querySelector('#p-recargar')?.addEventListener('click', () => vPerfiles(vista));
     vista.querySelector('#p-importar')?.addEventListener('click', () => abrirModalImportar(() => vPerfiles(vista)));
+    vista.querySelector('#p-rapida')?.addEventListener('click', () => {
+      modoRapido = true;
+      render();
+      vista.querySelector('.celda-rap')?.focus();
+    });
+    vista.querySelector('#p-rap-cancelar')?.addEventListener('click', () => { modoRapido = false; render(); });
+    vista.querySelector('#p-rap-guardar')?.addEventListener('click', async () => {
+      const datos = {};
+      vista.querySelectorAll('.celda-rap').forEach((inp) => { datos[inp.dataset.rap] = inp.value; });
+      const btn = vista.querySelector('#p-rap-guardar');
+      if (btn) btn.disabled = true;
+      try {
+        const g = await api('POST', '/api/perfiles', { perfil: datos });
+        filas.unshift(g.fila);
+        modoRapido = false;
+        aviso('Perfil guardado de forma segura');
+        render();
+      } catch (err) {
+        if (btn) btn.disabled = false;
+        aviso(err.message, true);
+      }
+    });
+    vista.querySelector('.fila-rapida')?.addEventListener('paste', (e) => {
+      const txt = e.clipboardData?.getData('text/plain') || '';
+      if (!txt.includes('\t')) return;
+      const inpActual = e.target.closest('.celda-rap');
+      if (!inpActual) return;
+      e.preventDefault();
+      const parsed = parsearTsvPerfiles(txt);
+      const primera = parsed.filas[0]?.datos;
+      const keyActual = inpActual.dataset.rap;
+      const idxActual = COLUMNAS_PERFIL.findIndex((c) => c.key === keyActual);
+      if (idxActual === 0 && primera) {
+        vista.querySelectorAll('.celda-rap').forEach((inp) => { inp.value = primera[inp.dataset.rap] || ''; });
+      } else {
+        const celdas = parsed.datosCrudos[0] || txt.split('\t');
+        const inputs = [...vista.querySelectorAll('.celda-rap')];
+        celdas.forEach((v, j) => {
+          if (inputs[idxActual + j]) inputs[idxActual + j].value = String(v || '').trim();
+        });
+      }
+      aviso('Fila pegada: revisa las columnas y pulsa 💾');
+    });
     vista.querySelector('#p-nuevo')?.addEventListener('click', async () => {
       const datos = await abrirModalPerfil(null);
       if (!datos || datos._eliminar) return;
